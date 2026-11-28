@@ -44,7 +44,7 @@ class Notifications extends EventEmitter {
         if (!statusLabel) return;
         const payload = {
             title: `WindBot Arena · 任务${statusLabel}`,
-            body: `${run.note || run.id}（${run.srvproId}）`,
+            body: `${run.note || run.id}`,
             runId: run.id, status: run.status, finishedAt: run.finishedAt,
             srvproId: run.srvproId, note: run.note || '',
         };

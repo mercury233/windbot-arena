@@ -425,7 +425,7 @@ const elapsedMilliseconds = computed(() => {
 });
 const estimatedCompletionAt = computed(() => {
     const run = displayedRun.value;
-    if (!run || run.kind === 'ranking' || run.kind === 'tag') {
+    if (!run || run.kind === 'tag' || (run.kind === 'ranking' && run.status !== 'settling')) {
         return null;
     }
     if (terminalStatuses.has(run.status)) {
@@ -433,22 +433,23 @@ const estimatedCompletionAt = computed(() => {
     }
     const startedAt = Date.parse(run.startedAt);
     const sampledAt = Date.parse(run.latestRankAt);
-    const observedGames = Math.min(run.observedGames || 0, run.totalGames || 0);
+    const targetGames = (run.status === 'settling' ? run.launchedGames : run.totalGames) || 0;
+    const observedGames = Math.min(run.observedGames || 0, targetGames);
     const elapsed = sampledAt - startedAt;
     const minimumSample = Math.min(
-        run.totalGames || 0,
-        Math.max(20, Math.ceil((run.totalGames || 0) * 0.05)),
+        targetGames,
+        Math.max(20, Math.ceil(targetGames * 0.05)),
     );
     if (
         !Number.isFinite(startedAt)
         || !Number.isFinite(sampledAt)
-        || run.totalGames === 0
+        || targetGames === 0
         || observedGames < minimumSample
         || elapsed < 30000
     ) {
         return null;
     }
-    const estimatedDuration = elapsed * (run.totalGames / observedGames);
+    const estimatedDuration = elapsed * (targetGames / observedGames);
     return new Date(startedAt + estimatedDuration).toISOString();
 });
 
@@ -973,8 +974,8 @@ function formatHistoryTitle(run) {
 function formatHistoryNote(run) {
     const matchupCount = run.matchupCount ?? run.matchups?.length ?? 0;
     if (run.kind === 'challenge') {
-        const version = run.config?.challengerVersion === 'old' ? '旧版' : '新版';
-        return `${version} ${run.config?.targetDeck || '—'} VS ${matchupCount} 个卡组`;
+        const version = run.config?.challengerVersion === 'old' ? '旧版 ' : '';
+        return `${version}${run.config?.targetDeck || '—'} VS ${matchupCount} 个卡组`;
     }
     const deckName = run.deckName || run.matchups?.[0]?.label;
     if (run.kind === 'regression' && matchupCount === 1 && deckName) {
@@ -1763,7 +1764,7 @@ onBeforeUnmount(() => {
                                             ? formatDate(displayedRun.finishedAt)
                                             : !['ranking', 'tag'].includes(displayedRun.kind)
                                                 ? estimatedCompletionAt ? formatDate(estimatedCompletionAt) : '估算中'
-                                                : '手动停止' }}
+                                                : displayedRun.config?.stopAt ? `定时停止` : '手动停止' }}
                                     </strong>
                                 </div>
                             </div>
