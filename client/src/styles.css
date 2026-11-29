@@ -537,29 +537,28 @@ input {
     background: #09171c;
 }
 
-.deck-list-toggle {
+.deck-list-header {
     display: flex;
-    width: 100%;
     min-height: 40px;
     padding: 9px 13px;
-    border: 0;
+    gap: 12px;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     color: #c8d8dc;
-    background: transparent;
-    cursor: pointer;
-    font: inherit;
-    text-align: left;
 }
 
-.deck-list-toggle:hover {
-    background: rgba(99, 230, 211, 0.035);
+.deck-list-actions {
+    display: flex;
+    min-width: 0;
+    margin-left: auto;
+    gap: 8px;
+    align-items: center;
 }
 
-.deck-list-toggle small {
-    color: #5c7b84;
-    font-family: 'DM Mono', monospace;
-    font-size: 12px;
+.deck-search.n-input {
+    width: 220px;
+    max-width: 100%;
 }
 
 .deck-options {
@@ -576,6 +575,11 @@ input {
     border-right: 1px solid #142a32;
     border-bottom: 1px solid #142a32;
     align-items: center;
+}
+
+.deck-option.n-checkbox:last-child,
+.deck-option.n-checkbox:nth-last-child(2):nth-child(odd) {
+    border-bottom-width: 0;
 }
 
 .deck-option.n-checkbox:nth-child(even) {
@@ -640,7 +644,7 @@ input {
 
 .deck-options-empty {
     grid-column: 1 / -1;
-    padding: 24px;
+    padding: 18px;
     color: #58717a;
     text-align: center;
 }
@@ -1271,7 +1275,7 @@ html[data-theme='light'] body .instance-heading h3 {
 }
 
 [data-theme='light'] .system-readout strong,
-[data-theme='light'] .deck-list-toggle,
+[data-theme='light'] .deck-list-header,
 [data-theme='light'] .result-table td,
 [data-theme='light'] .result-table .deck-win-rate,
 [data-theme='light'] .event-list span {
@@ -1326,12 +1330,10 @@ html[data-theme='light'] body .srvpro-instance {
     border-color: #d7e3e4;
 }
 
-[data-theme='light'] .deck-list-toggle:hover,
 [data-theme='light'] .result-table tbody tr:hover {
     background: rgba(19, 127, 115, 0.05);
 }
 
-[data-theme='light'] .deck-list-toggle small,
 [data-theme='light'] .deck-option-main small,
 [data-theme='light'] .ai-level,
 [data-theme='light'] .result-table th,
@@ -1480,6 +1482,10 @@ html[data-theme='light'] body .instance-heading span {
         border-right: 0;
     }
 
+    .deck-option.n-checkbox:nth-last-child(2):nth-child(odd) {
+        border-bottom-width: 1px;
+    }
+
     .launch-actions {
         justify-content: space-between;
     }
@@ -1517,7 +1523,6 @@ html[data-theme='light'] body .instance-heading span {
     .command-output,
     .inspector-footer > span,
     .section-index,
-    .deck-list-toggle small,
     .deck-option-main small,
     .ai-level,
     .recent-deck,

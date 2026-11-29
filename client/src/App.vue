@@ -59,6 +59,7 @@ const experimentKind = ref('regression');
 const targetDeck = ref('');
 const challengerVersion = ref('current');
 const deckListExpanded = ref(true);
+const deckSearch = ref('');
 const gamesPerMatchup = ref(500);
 const stopAfterMinutes = ref(60);
 const timerRunId = ref('');
@@ -197,6 +198,13 @@ const deckOptions = computed(() => {
         }
         return 0;
     });
+});
+const filteredDeckOptions = computed(() => {
+    const query = deckSearch.value.trim().toLocaleLowerCase();
+    return deckOptions.value.filter((option) => (
+        option.value.toLocaleLowerCase().includes(query)
+        || option.currentLabel.toLocaleLowerCase().includes(query)
+    ));
 });
 const bulkDeckCount = computed(() => deckOptions.value.filter((item) => item.aiLevel !== 1).length);
 const availableAiLevels = computed(() => [...new Set(
@@ -1478,6 +1486,16 @@ onBeforeUnmount(() => {
                                         <span>{{ experimentKind === 'challenge' ? '对手卡组' : '测试卡组' }}</span>
                                         <div class="field-heading-actions">
                                             <n-button
+                                                text
+                                                type="primary"
+                                                size="tiny"
+                                                :aria-expanded="deckListExpanded"
+                                                aria-controls="deck-options"
+                                                @click="deckListExpanded = !deckListExpanded"
+                                            >
+                                                {{ deckListExpanded ? '收起列表' : '展开列表' }}
+                                            </n-button>
+                                            <n-button
                                                 v-if="experimentKind === 'regression'
                                                     && displayedRun?.kind === 'regression'
                                                     && terminalStatuses.has(displayedRun.status)"
@@ -1510,13 +1528,7 @@ onBeforeUnmount(() => {
                                         </div>
                                     </div>
                                     <div class="deck-list-box">
-                                        <button
-                                            type="button"
-                                            class="deck-list-toggle"
-                                            :aria-expanded="deckListExpanded"
-                                            aria-controls="deck-options"
-                                            @click="deckListExpanded = !deckListExpanded"
-                                        >
+                                        <div class="deck-list-header">
                                             <span>
                                                 {{ allDecks
                                                     ? `全部卡组（不含 LV1，共 ${allDeckCount} 个）`
@@ -1524,11 +1536,21 @@ onBeforeUnmount(() => {
                                                         ? `已选择 ${selectedDecks.length} / ${deckOptions.length}`
                                                         : `请选择卡组（共 ${deckOptions.length} 个）` }}
                                             </span>
-                                            <small>{{ deckListExpanded ? '收起' : '展开' }}</small>
-                                        </button>
+                                            <div class="deck-list-actions">
+                                                <n-input
+                                                    v-model:value="deckSearch"
+                                                    class="deck-search"
+                                                    size="small"
+                                                    clearable
+                                                    placeholder="搜索 Bot 名称"
+                                                    aria-label="搜索 Bot 名称"
+                                                    @update:value="deckListExpanded = true"
+                                                />
+                                            </div>
+                                        </div>
                                         <div v-show="deckListExpanded" id="deck-options" class="deck-options">
                                             <n-checkbox
-                                                v-for="option in deckOptions"
+                                                v-for="option in filteredDeckOptions"
                                                 :key="option.value"
                                                 class="deck-option"
                                                 :checked="allDecks
@@ -1548,8 +1570,8 @@ onBeforeUnmount(() => {
                                                     <span v-if="option.aiLevel" class="ai-level">LV{{ option.aiLevel }}</span>
                                                 </span>
                                             </n-checkbox>
-                                            <span v-if="deckOptions.length === 0" class="deck-options-empty">
-                                                没有可用卡组
+                                            <span v-if="filteredDeckOptions.length === 0" class="deck-options-empty">
+                                                {{ deckOptions.length === 0 ? '没有可用的 Bot' : '没有匹配的 Bot' }}
                                             </span>
                                         </div>
                                     </div>
