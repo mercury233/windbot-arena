@@ -1736,9 +1736,9 @@ onBeforeUnmount(() => {
                                         {{ tagWindBotOutputScannable ? tagIssueCount : '无法读取远程输出' }}
                                     </strong>
                                     <strong v-else-if="displayedRun.kind === 'challenge'" class="challenge-rate-value">
-                                        <span :title="displayedRun.config?.targetDeck || ''">
+                                        <span :title="(displayedRun.config?.targetDeck || '') + (displayedRun.config?.challengerVersion === 'old' ? ' · 旧版' : '')">
                                             {{ displayedRun.config?.targetDeck || '—' }}
-                                            · {{ displayedRun.config?.challengerVersion === 'old' ? '旧版' : '新版' }}
+                                            {{ displayedRun.config?.challengerVersion === 'old' ? '· 旧版' : '' }}
                                         </span>
                                         <small>
                                             {{ formatPercent(currentWinRate) }}

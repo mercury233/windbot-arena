@@ -174,7 +174,7 @@ function removeSrvpro(index) {
                                     <n-alert v-if="notificationTestResult" type="info" :bordered="false">{{ notificationTestResult }}</n-alert>
                                 </div>
                             </n-form-item>
-                            <p>首次使用请先测试一次通知以申请浏览器通知权限。页面需要保持打开才能接收通知。</p>
+                            <n-alert type="warning" :bordered="false">首次使用请先测试一次通知以申请浏览器通知权限。页面需要保持打开才能接收通知。</n-alert>
                         </template>
                         <template v-if="draft.notifications.mode === 'webhook'">
                             <n-form-item label="请求方式">
@@ -305,12 +305,17 @@ function removeSrvpro(index) {
                                         </n-form-item>
                                     </template>
                                     <template v-else>
-                                        <n-form-item label="远程服务地址" class="span-2">
+                                        <n-form-item label="远程服务地址">
                                             <n-input
                                                 v-model:value="draft.windbots[name].host"
                                                 placeholder="远程 WindBot 主机名或 IP"
                                             />
                                         </n-form-item>
+                                    </template>
+                                    <n-form-item label="HTTP 服务端口">
+                                        <n-input-number v-model:value="draft.windbots[name].port" :min="1" :max="65535" />
+                                    </n-form-item>
+                                    <template v-if="draft.windbots[name].mode === 'remote'">
                                         <n-form-item label="远程 bot.conf URL（可选）" class="span-2">
                                             <n-input
                                                 v-model:value="draft.windbots[name].botConfUrl"
@@ -326,9 +331,6 @@ function removeSrvpro(index) {
                                             />
                                         </n-form-item>
                                     </template>
-                                    <n-form-item label="HTTP 服务端口">
-                                        <n-input-number v-model:value="draft.windbots[name].port" :min="1" :max="65535" />
-                                    </n-form-item>
                                 </div>
                             </n-form>
 
@@ -337,7 +339,7 @@ function removeSrvpro(index) {
                                 type="warning"
                                 :bordered="false"
                             >
-                                测试前需在远端手动启动 ServerMode。填写 bot.conf URL 后，保存配置会立即获取一次，主界面的刷新按钮可再次拉取。
+                                需在远端手动启动 ServerMode。填写 bot.conf URL 后，保存配置会立即获取内容，主界面的刷新按钮可再次获取。
                             </n-alert>
                         </section>
                     </div>
@@ -402,6 +404,10 @@ function removeSrvpro(index) {
 
 .settings-card :deep(.n-alert) {
     margin-bottom: 22px;
+}
+
+.settings-card .windbot-instance :deep(.n-alert:last-child) {
+    margin-bottom: 0;
 }
 
 .settings-card :deep(.n-form-item) {
