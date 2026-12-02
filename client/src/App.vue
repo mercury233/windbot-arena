@@ -2091,8 +2091,12 @@ onBeforeUnmount(() => {
             @positive-click="saveScheduledStop"
             @update:show="!$event && !timerSaving && (timerRunId = '')"
         >
-            <p>从现在开始倒计时，到时停止创建新对局，等待所有对局结束后完成统计。</p>
-            <n-input-number v-model:value="stopAfterMinutes" :min="1" :max="10080" :precision="0" :disabled="timerSaving" aria-label="定时停止时长">
+            <p>从现在开始倒计时，到时停止创建新对局，等待所有对局结束后完成统计。预计到期时间：
+                <span v-if="Number.isInteger(stopAfterMinutes) && stopAfterMinutes >= 1 && stopAfterMinutes <= 10080">
+                    {{ formatDate(clockNow + stopAfterMinutes * 60_000) }}
+                </span>
+            </p>
+            <n-input-number v-model:value="stopAfterMinutes" :min="1" :max="10080" :update-value-on-input="true" :disabled="timerSaving" aria-label="定时停止时长">
                 <template #suffix>分钟</template>
             </n-input-number>
         </n-modal>
