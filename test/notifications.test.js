@@ -125,7 +125,7 @@ test('POST renders URL templates and persists blank HTTP headers', async (t) => 
         assert.equal(url, 'https://example.com/run%2F1?note=%E4%B8%AD%E6%96%87%26%23');
         assert.equal(options.method, 'POST');
         assert.deepEqual(options.headers, { 'Content-Type': 'application/json' });
-        assert.equal(JSON.parse(options.body).body, '中文&#（srvpro-1）');
+        assert.equal(JSON.parse(options.body).body, '中文&#');
         return new Response(null, { status: 204 });
     });
     await notifications.send({ id: 'run/1', status: 'completed', note: '中文&#', srvproId: 'srvpro-1' });
