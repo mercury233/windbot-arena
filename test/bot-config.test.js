@@ -102,6 +102,13 @@ test('buildRegressionMatchups creates generalized competitors', (context) => {
     assert.equal(challengeMatchup.competitors[0].dialog, null);
     assert.equal(challengeMatchup.competitors[1].endpointPort, 2399);
     assert.equal(challengeMatchup.competitors[1].executionMode, 'local');
+
+    const manualDeck = 'ManualExecutorWithAnExtremelyLongName';
+    const manual = buildChallengeMatchups(settings, manualDeck, []).at(-1);
+    assert.equal(manual.competitors[0].deck, manualDeck);
+    assert.equal(manual.competitors[1].deck, manualDeck);
+    assert.equal(manual.competitors[0].rankName, 'ManualExecutorWithA');
+    assert.equal(manual.competitors[1].rankName, '对手-ManualExecutorWi');
 });
 
 test('remote WindBot uses pasted bot.conf and remote endpoint', () => {
@@ -215,14 +222,31 @@ AI_LV4
     assert.equal(albazMatchup.competitors[0].deck, 'Albaz');
     assert.equal(albazMatchup.competitors[0].rankName, 'Albaz');
 
-    assert.throws(
-        () => buildChallengeMatchups(
-            settings,
-            'ManualExecutorWithAnExtremelyLongName',
-            ['Dragon'],
-        ),
-        /超过 20 个字符的排行榜名称: “ManualExecutorWithAnExtremelyLongName”/,
-    );
+    const deck = 'LightswornShaddoldinosour';
+    settings.windbots.current.botConfText += `\n!奇異果\nName=奇異果 Deck=${deck} Dialog=kiwi.zh-TW\n`;
+    const challenges = buildChallengeMatchups(settings, deck, ['Dragon', deck]);
+    for (const { competitors: [target] } of challenges) {
+        assert.equal(target.deck, deck);
+        assert.equal(target.rankName, '挑战-奇異果');
+        assert.equal(target.dialog, 'kiwi.zh-TW');
+    }
+    assert.equal(challenges[1].competitors[1].rankName, '奇異果');
+});
+
+test('rank names respect WindBot UTF-16 limits and remain unique after shortening', () => {
+    const settings = createDefaultArenaSettings();
+    const prefix = 'a'.repeat(18);
+    settings.windbots.current = {
+        ...settings.windbots.current,
+        mode: 'remote',
+        host: 'windbot-current.lan',
+        botConfText: botConfig + `\n!${prefix}b\nName=B Deck=B Dialog=b\n!${prefix}😀\nName=C Deck=C Dialog=c\n`,
+    };
+    const [manual] = buildChallengeMatchups(settings, prefix + '😀', ['B']);
+    assert.equal(manual.competitors[0].rankName, prefix);
+    assert.equal(manual.competitors[1].rankName, prefix + 'b');
+    assert.throws(() => buildChallengeMatchups(settings, 'Dragon', ['C']), /超过 19 个 UTF-16/);
+    assert.throws(() => buildChallengeMatchups(settings, prefix + 'bc', ['B']), /重复的排行榜名称/);
 });
 
 test('ranking creates one current WindBot entry per selected deck', () => {

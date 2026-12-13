@@ -4,6 +4,9 @@ const fs = require('fs');
 const path = require('path');
 const { getWindBotEndpoint } = require('./arena-settings');
 
+// WindBot 的 WriteUnicode(Username, 20) 会为结尾的空字符保留一个 UTF-16 编码单元。
+const MAX_RANK_NAME_LENGTH = 19;
+
 function parseBotConfig(content) {
     const bots = new Map();
     const blocks = content.split(/(?=^!)/m);
@@ -129,6 +132,10 @@ function makeCompetitor(instance, bot, source, slot, rankName) {
     };
 }
 
+function truncateRankName(name) {
+    return name.slice(0, MAX_RANK_NAME_LENGTH).replace(/[\uD800-\uDBFF]$/, '').trimEnd();
+}
+
 function validateRankNames(matchups, settings) {
     const competitorsByRankName = new Map();
     for (const competitor of matchups.flatMap((matchup) => matchup.competitors)) {
@@ -147,9 +154,9 @@ function validateRankNames(matchups, settings) {
         }`);
     }
     const rankNames = [...competitorsByRankName.keys()];
-    const overlongRankNames = rankNames.filter((name) => [...name].length > 20);
+    const overlongRankNames = rankNames.filter((name) => name.length > MAX_RANK_NAME_LENGTH);
     if (overlongRankNames.length > 0) {
-        throw new Error(`本次测试生成了超过 20 个字符的排行榜名称: ${
+        throw new Error(`本次测试生成了超过 ${MAX_RANK_NAME_LENGTH} 个 UTF-16 编码单元的排行榜名称: ${
             overlongRankNames.map((name) => `“${name}”`).join('、')
         }`);
     }
@@ -248,6 +255,9 @@ function buildChallengeMatchups(settings, targetDeckInput, requestedDecks, chall
         dialog: 'default',
         label: targetDeck,
     };
+    const targetRankName = targetDeck.length > MAX_RANK_NAME_LENGTH && targetCatalogByDeck.has(targetDeck)
+        ? truncateRankName(`挑战-${targetBot.label}`)
+        : truncateRankName(targetDeck);
     const matchups = opponentDecks.map((opponentDeck) => {
         const opponent = opponentCatalogByDeck.get(opponentDeck) || {
             aiLevel: null,
@@ -264,14 +274,14 @@ function buildChallengeMatchups(settings, targetDeckInput, requestedDecks, chall
                     targetBot,
                     'target',
                     1,
-                    targetBot.deck,
+                    targetRankName,
                 ),
                 makeCompetitor(
                     opponentInstance,
                     opponent,
                     'opponent',
                     2,
-                    opponentCatalogByDeck.has(opponentDeck) ? opponent.label : `对手-${opponent.deck}`,
+                    opponentCatalogByDeck.has(opponentDeck) ? opponent.label : truncateRankName(`对手-${opponent.deck}`),
                 ),
             ],
         };
