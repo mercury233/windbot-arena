@@ -199,9 +199,16 @@ const deckOptions = computed(() => {
         return 0;
     });
 });
+const availableDeckSet = computed(() => new Set(catalogDeckOptions.value.map((option) => option.value)));
+const missingDecks = computed(() => selectedDecks.value.filter((deck) => (
+    !availableDeckSet.value.has(deck)
+    // 挑战模式全选时，服务端会额外加入目录外的自定义挑战者。
+    && !(allDecks.value && experimentKind.value === 'challenge' && deck === String(targetDeck.value || '').trim())
+)));
 const filteredDeckOptions = computed(() => {
     const query = deckSearch.value.trim().toLocaleLowerCase();
-    return deckOptions.value.filter((option) => (
+    const missing = missingDecks.value.map((value) => ({ value, currentLabel: '当前不存在', missing: true }));
+    return [...missing, ...deckOptions.value].filter((option) => (
         option.value.toLocaleLowerCase().includes(query)
         || option.currentLabel.toLocaleLowerCase().includes(query)
     ));
@@ -222,7 +229,7 @@ const availableAiLevels = computed(() => [...new Set(
 }));
 const effectiveSelectedDeckSet = computed(() => {
     if (!allDecks.value) {
-        return new Set(selectedDecks.value);
+        return new Set(selectedDecks.value.filter((deck) => availableDeckSet.value.has(deck)));
     }
     const target = String(targetDeck.value || '').trim();
     return new Set(deckOptions.value
@@ -323,7 +330,7 @@ const canStart = computed(() => {
     if (!selectedSrvpro.value || !configurationReady.value || activeRun.value) {
         return false;
     }
-    const selectedCount = allDecks.value ? bulkDeckCount.value : new Set(selectedDecks.value).size;
+    const selectedCount = allDecks.value ? bulkDeckCount.value : effectiveSelectedDeckSet.value.size;
     if (experimentKind.value === 'challenge') {
         return String(targetDeck.value || '').trim() !== ''
             && (allDecks.value || selectedCount > 0)
@@ -829,9 +836,12 @@ async function refreshBotConfigs() {
 }
 
 async function startRun() {
+    if (!canStart.value) {
+        return;
+    }
     starting.value = true;
     try {
-        const requestedDecks = allDecks.value ? [] : [...selectedDecks.value];
+        const requestedDecks = allDecks.value ? [] : [...effectiveSelectedDeckSet.value];
         const request = {
             decks: requestedDecks,
             kind: experimentKind.value,
@@ -1263,20 +1273,18 @@ function handleAiLevelSelection(aiLevel, checked) {
         .map((option) => option.value);
 }
 
-watch(catalogDeckOptions, (options) => {
+watch(catalogDeckOptions, () => {
     if (!system.value?.configuration?.valid || recentDecksValidated) {
         return;
     }
-    const available = new Set(options.map((option) => option.value));
-    recentDecks.value = recentDecks.value.filter((deck) => available.has(deck));
+    recentDecks.value = recentDecks.value.filter((deck) => availableDeckSet.value.has(deck));
     selectedDecks.value = [...recentDecks.value];
     recentDecksValidated = true;
 });
 
 watch(experimentKind, () => {
     allDecks.value = false;
-    const available = new Set(catalogDeckOptions.value.map((option) => option.value));
-    selectedDecks.value = selectedDecks.value.filter((deck) => available.has(deck));
+    selectedDecks.value = selectedDecks.value.filter((deck) => availableDeckSet.value.has(deck));
 });
 
 onMounted(async () => {
@@ -1533,8 +1541,9 @@ onBeforeUnmount(() => {
                                                 {{ allDecks
                                                     ? `全部卡组（不含 LV1，共 ${allDeckCount} 个）`
                                                     : selectedDecks.length
-                                                        ? `已选择 ${selectedDecks.length} / ${deckOptions.length}`
+                                                        ? `已选择 ${effectiveSelectedDeckSet.size} / ${deckOptions.length}`
                                                         : `请选择卡组（共 ${deckOptions.length} 个）` }}
+                                                <span v-if="missingDecks.length">（忽略 {{ missingDecks.length }} 个不存在的卡组）</span>
                                             </span>
                                             <div class="deck-list-actions">
                                                 <n-input
@@ -1553,19 +1562,16 @@ onBeforeUnmount(() => {
                                                 v-for="option in filteredDeckOptions"
                                                 :key="option.value"
                                                 class="deck-option"
-                                                :checked="allDecks
-                                                    ? option.aiLevel !== 1
-                                                        || (experimentKind === 'challenge'
-                                                            && String(targetDeck || '').trim() === option.value)
-                                                    : selectedDecks.includes(option.value)"
-                                                :disabled="allDecks || !!activeRun"
+                                                :class="{ 'deck-missing': option.missing }"
+                                                :checked="option.missing || effectiveSelectedDeckSet.has(option.value)"
+                                                :disabled="(allDecks && !option.missing) || !!activeRun"
                                                 @update:checked="handleDeckSelection(option.value, $event)"
                                             >
                                                 <span class="deck-option-main">
                                                     <strong>{{ option.value }}</strong>
                                                     <small>{{ option.currentLabel }}</small>
                                                 </span>
-                                                <span class="deck-option-tags">
+                                                <span v-if="!option.missing" class="deck-option-tags">
                                                     <span v-if="recentDeckSet.has(option.value)" class="recent-deck">最近</span>
                                                     <span v-if="option.aiLevel" class="ai-level">LV{{ option.aiLevel }}</span>
                                                 </span>

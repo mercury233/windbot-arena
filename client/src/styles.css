@@ -1388,6 +1388,15 @@ html[data-theme='light'] body .instance-heading span {
     color: #137f73;
 }
 
+.deck-option.deck-missing {
+    filter: grayscale(1);
+}
+
+.deck-missing .deck-option-main strong,
+.deck-missing .deck-option-main small {
+    color: #939393;
+}
+
 @media (max-width: 1120px) {
     .hero {
         grid-template-columns: 1fr;
