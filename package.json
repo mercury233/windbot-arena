@@ -11,7 +11,7 @@
     "build": "vite build",
     "dev": "concurrently -k \"npm:dev:server\" \"npm:dev:client\"",
     "dev:client": "vite",
-    "dev:server": "node --watch server/index.js",
+    "dev:server": "node --watch-path=./server server/index.js",
     "start": "node server/index.js",
     "test": "node --test"
   },
