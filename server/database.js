@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const Database = require('better-sqlite3');
 const { createDefaultArenaSettings } = require('./arena-settings');
+const { responseMismatch } = require('./stats');
 
 const activeStatuses = ['preparing', 'running', 'settling', 'stopping'];
 
@@ -245,6 +246,49 @@ class ArenaDatabase {
         });
     }
 
+    recordPair(runId, matchupId, detail, replays) {
+        this.transaction(() => {
+            const { lastInsertRowid } = this.db.prepare(
+                'INSERT INTO divergence_pairs(run_id, matchup_id, outcome, detail) VALUES (?, ?, ?, ?)',
+            ).run(runId, matchupId, detail.outcome, JSON.stringify(detail));
+            for (const [version, data] of Object.entries(replays)) {
+                this.db.prepare('INSERT INTO divergence_replays VALUES (?, ?, ?)')
+                    .run(lastInsertRowid, version, Buffer.from(data, 'base64'));
+            }
+        });
+    }
+
+    clearReplays(runId) {
+        return this.db.prepare(`
+            DELETE FROM divergence_replays
+            WHERE pair_id IN (SELECT id FROM divergence_pairs WHERE run_id = ?)
+        `).run(runId).changes;
+    }
+
+    getReplay(runId, pairId, version) {
+        return this.db.prepare(`
+            SELECT replay FROM divergence_replays r JOIN divergence_pairs p ON p.id = r.pair_id
+            WHERE p.run_id = ? AND r.pair_id = ? AND r.version = ?
+        `).get(runId, pairId, version)?.replay;
+    }
+
+    listPairs(runId, offset, outcome, before = Number.MAX_SAFE_INTEGER, limit = 50) {
+        const outcomes = outcome.split(',').filter(Boolean);
+        return this.db.prepare(`
+            SELECT p.id, m.label, p.detail,
+                (SELECT json_group_array(version) FROM divergence_replays WHERE pair_id = p.id) AS replays
+            FROM divergence_pairs p JOIN matchups m ON p.matchup_id = m.id
+            WHERE p.run_id = ? AND p.id < ? AND (? = 0 OR p.outcome IN (SELECT value FROM json_each(?)))
+            ORDER BY p.id DESC LIMIT ? OFFSET ?
+        `).all(runId, before, outcomes.length, JSON.stringify(outcomes), limit, offset).map(({ id, label, detail, replays }) => {
+            const pair = JSON.parse(detail);
+            if (pair.outcome === 'invalid' && pair.diff) {
+                Object.assign(pair, responseMismatch(pair.diff));
+            }
+            return { id, label, ...pair, replays: JSON.parse(replays) };
+        });
+    }
+
     recordRank(runId, normalizedRank, rawRank) {
         const receivedAt = now();
         this.transaction(() => {
@@ -359,6 +403,32 @@ class ArenaDatabase {
                 }
                 return right.aiLevel - left.aiLevel || left.label.localeCompare(right.label);
             });
+        }
+        if (run.kind === 'divergence') {
+            run.replayUsage = this.db.prepare(`
+                SELECT COUNT(*) AS count, COALESCE(SUM(length(r.replay)), 0) AS bytes
+                FROM divergence_pairs p JOIN divergence_replays r ON r.pair_id = p.id
+                WHERE p.run_id = ?
+            `).get(runId);
+            const byId = new Map(run.matchups.map(item => [item.id, item]));
+            run.counts = {};
+            run.challengers = { current: { wins: 0, decided: 0 }, old: { wins: 0, decided: 0 } };
+            for (const row of this.db.prepare(`
+                SELECT matchup_id, outcome, json_extract(detail, '$.winners[0]') AS current,
+                    json_extract(detail, '$.winners[1]') AS old, COUNT(*) AS n FROM divergence_pairs
+                WHERE run_id = ? GROUP BY matchup_id, outcome, current, old
+            `).all(runId)) {
+                const item = byId.get(row.matchup_id);
+                item.observedGames += row.n;
+                item.counts ??= {};
+                item.counts[row.outcome] = (item.counts[row.outcome] || 0) + row.n;
+                run.counts[row.outcome] = (run.counts[row.outcome] || 0) + row.n;
+                if (row.outcome === 'invalid') continue;
+                for (const version of ['current', 'old']) {
+                    if (row[version] === 'C') run.challengers[version].wins += row.n;
+                    if (row[version] === 'C' || row[version] === 'O') run.challengers[version].decided += row.n;
+                }
+            }
         }
         const observedGames = run.matchups.reduce((sum, item) => sum + item.observedGames, 0);
         run.observedGames = run.kind === 'ranking'

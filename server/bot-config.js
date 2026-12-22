@@ -210,7 +210,7 @@ function buildRegressionMatchups(settings, requestedDecks) {
     return matchups;
 }
 
-function buildChallengeMatchups(settings, targetDeckInput, requestedDecks, challengerVersion = 'current') {
+function buildChallengeMatchups(settings, targetDeckInput, requestedDecks, challengerVersion = 'current', paired = false) {
     if (!['current', 'old'].includes(challengerVersion)) {
         throw new Error('挑战者版本无效');
     }
@@ -258,6 +258,12 @@ function buildChallengeMatchups(settings, targetDeckInput, requestedDecks, chall
     const targetRankName = targetDeck.length > MAX_RANK_NAME_LENGTH && targetCatalogByDeck.has(targetDeck)
         ? truncateRankName(`挑战-${targetBot.label}`)
         : truncateRankName(targetDeck);
+    let oldTarget;
+    if (paired) {
+        validateWindBotRuntime(settings.windbots.old, '旧版');
+        const oldBot = getOldCatalog(settings).find(bot => bot.deck === targetDeck) || targetBot;
+        oldTarget = makeCompetitor(settings.windbots.old, oldBot, 'target', 1, 'C');
+    }
     const matchups = opponentDecks.map((opponentDeck) => {
         const opponent = opponentCatalogByDeck.get(opponentDeck) || {
             aiLevel: null,
@@ -268,25 +274,26 @@ function buildChallengeMatchups(settings, targetDeckInput, requestedDecks, chall
         return {
             aiLevel: opponent.aiLevel,
             label: opponentDeck,
+            ...(paired ? { oldTarget } : {}),
             competitors: [
                 makeCompetitor(
                     targetInstance,
                     targetBot,
                     'target',
                     1,
-                    targetRankName,
+                    paired ? 'C' : targetRankName,
                 ),
                 makeCompetitor(
                     opponentInstance,
                     opponent,
                     'opponent',
                     2,
-                    opponentCatalogByDeck.has(opponentDeck) ? opponent.label : truncateRankName(`对手-${opponent.deck}`),
+                    paired ? 'O' : opponentCatalogByDeck.has(opponentDeck) ? opponent.label : truncateRankName(`对手-${opponent.deck}`),
                 ),
             ],
         };
     });
-    validateRankNames(matchups, settings);
+    if (!paired) validateRankNames(matchups, settings);
     return matchups;
 }
 

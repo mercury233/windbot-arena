@@ -117,6 +117,29 @@ function createApp(config, database, arenaService, shutdownSignal) {
         });
     });
 
+    app.get('/api/runs/:id/pairs/:pair/:version', (request, response) => {
+        const { id, pair, version } = request.params;
+        const replay = database.getReplay(id, pair, version);
+        if (!replay) return response.status(404).json({ error: '录像不存在' });
+        response.attachment(`pair-${Number(pair)}-${version}.yrp`).send(replay);
+    });
+
+    app.get('/api/runs/:id/pairs', (request, response) => {
+        const offset = Number(request.query.offset || 0);
+        if (!Number.isSafeInteger(offset) || offset < 0) {
+            return response.status(400).json({ error: '分页位置无效' });
+        }
+        const before = Number(request.query.before ?? Number.MAX_SAFE_INTEGER);
+        if (!Number.isSafeInteger(before) || before < 1) {
+            return response.status(400).json({ error: '配对 ID 无效' });
+        }
+        const limit = Number(request.query.limit ?? 50);
+        if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
+            return response.status(400).json({ error: '每页条数必须是 1 到 50 之间的整数' });
+        }
+        response.json({ pairs: database.listPairs(request.params.id, offset, String(request.query.outcome || ''), before, limit) });
+    });
+
     app.get('/api/runs/:id', (request, response) => {
         const run = database.getRun(request.params.id);
         if (!run) {
@@ -162,6 +185,14 @@ function createApp(config, database, arenaService, shutdownSignal) {
     app.put('/api/runs/:id/note', (request, response, next) => {
         try {
             response.json({ run: arenaService.updateRunNote(request.params.id, request.body?.note) });
+        } catch (error) {
+            next(error);
+        }
+    });
+
+    app.delete('/api/runs/:id/replays', (request, response, next) => {
+        try {
+            response.json({ deleted: arenaService.clearReplays(request.params.id) });
         } catch (error) {
             next(error);
         }

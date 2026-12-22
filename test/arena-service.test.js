@@ -1526,6 +1526,24 @@ test('local WindBot stderr errors are recorded for running tag tasks', () => {
     ]);
 });
 
+test('local log caching explicitly overrides both WindBot configs only when requested', t => {
+    const service = new ArenaService({}, {});
+    service.waitForWindBot = async () => {};
+    const spawn = t.mock.method(childProcess, 'spawn', () => Object.assign(new EventEmitter(), {
+        exitCode: null, stderr: new PassThrough(), stdout: new PassThrough(),
+    }));
+    const instance = { port: 2398, runtimeDir: 'WindBot' };
+    for (const name of ['current', 'old']) {
+        service.ensureWindBot(name, name, instance, undefined, true);
+        const args = spawn.mock.calls.at(-1).arguments[1];
+        for (const arg of ['Debug=True', 'DebugLogCache=True', 'DebugPrintToConsole=False', 'DebugLogSave=Warning']) {
+            assert.ok(args.includes(arg));
+        }
+    }
+    service.startWindBot('current', '新版', instance);
+    assert.ok(!spawn.mock.calls.at(-1).arguments[1].some(arg => arg.startsWith('Debug')));
+});
+
 test('local WindBot output is decoded from the Windows Chinese code page', (context) => {
     const child = Object.assign(new EventEmitter(), {
         exitCode: null,
