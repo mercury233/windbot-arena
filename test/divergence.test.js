@@ -12,6 +12,38 @@ const trace = {
 };
 const loss = { ...trace, actions: [['C', '02', 1]], winner: 'O' };
 
+test('challenger substitutions preserve positions, including duplicate cards', () => {
+    const old = { ...trace, challengerDeck: { main: [1, 2, 2, 3, 4], extra: 'e' } };
+    const current = { ...trace, decks: { C: 'new', O: 'beta' } };
+    const compare = changes => compareDuels([
+        { ...current, challengerDeck: { ...old.challengerDeck, ...changes } }, old,
+    ], 'C');
+    assert.deepEqual(compare({ main: [1, 8, 2, 9, 4] }), {
+        outcome: 'same', deckChange: { positions: [2, 4], extra: false },
+    });
+    assert.deepEqual(compare({ main: [1, 2, 8, 3, 4], extra: 'new' }).deckChange, { positions: [3], extra: true });
+    assert.equal(compare({ main: [1, 2, 3, 4, 9] }).error, '挑战者主卡组疑似错位');
+    assert.equal(compare({ main: [1, 9, 2, 2, 3] }).error, '挑战者主卡组疑似错位');
+    assert.equal(compare({ main: [1, 2, 3, 4] }).error, '挑战者主卡组数量不同');
+    assert.equal(compareDuels([current, old], 'C').outcome, 'invalid');
+    assert.equal(compareDuels([{ ...old, decks: { C: 'alpha', O: 'new' } }, old], 'C').error, '对手卡组内容或顺序不同');
+});
+
+test('only an aligned opponent difference is relaxed when the challenger deck changed', () => {
+    const old = { ...loss, actions: [['O', '02', 1]], challengerDeck: { main: [1], extra: 'e' } };
+    const current = { ...trace, actions: [['O', '01', 1]], decks: { C: 'new', O: 'beta' },
+        challengerDeck: { ...old.challengerDeck, extra: 'new' } };
+    const result = compareDuels([current, old], 'C');
+    assert.equal(result.outcome, 'gain');
+    assert.equal(result.opponentFirst, true);
+    assert.deepEqual(result.deckChange, { positions: [], extra: true });
+    assert.equal(compareDuels([old, current], 'C').outcome, 'loss');
+    assert.equal(compareDuels([{ ...current, winner: 'O' }, old], 'C').outcome, 'changed');
+    for (const actions of [[], trace.actions, old.actions]) {
+        assert.equal(compareDuels([{ ...current, actions }, old], 'C').outcome, 'invalid');
+    }
+});
+
 function setupPairScheduler(t, runBot, readTrace) {
     const headers = { 'x-server-instance-id': 'test' };
     const challenger = { endpointHost: 'current.lan', endpointPort: 2398, rankName: 'C' };

@@ -64,6 +64,13 @@ watch([page, filter, total, () => props.run.replayUsage.count === 0], async (_, 
     }
 }, { immediate: true });
 
+function deckChangeLabel({ positions, extra }) {
+    return [
+        positions.length && `主卡组第 ${positions.join('、')} 位换卡`,
+        extra && '额外卡组变动',
+    ].filter(Boolean).join('，');
+}
+
 async function exportPairs(action, format) {
     const { id, config } = props.run;
     const outcomes = [...filter.value];
@@ -94,6 +101,8 @@ async function exportPairs(action, format) {
                     const cells = [
                         pair.label, pair.first === 'C' ? '先攻' : '后攻', labels[pair.outcome],
                         ...pair.winners.map(w => winners[w] || '—'),
+                        pair.deckChange ? deckChangeLabel(pair.deckChange) : '—',
+                        pair.opponentFirst ? '对手先分歧' : '—',
                         diff ? `T${diff.current?.[2] ?? diff.old?.[2]} · 第 ${diff.index} 次响应` : '—',
                         diff?.current?.[1] || '—', diff?.old?.[1] || '—', pair.error || '—',
                         ...pair.logs.map(log => log.id ? `${log.id}（${log.status}）` : log.status),
@@ -107,6 +116,8 @@ async function exportPairs(action, format) {
                     title,
                     field('挑战者战果', `新版${winners[pair.winners[0]] || '未知'}，旧版${winners[pair.winners[1]] || '未知'}`),
                 ];
+                if (pair.deckChange) block.push(field('挑战者卡组', deckChangeLabel(pair.deckChange)));
+                if (pair.opponentFirst) block.push(field('分歧说明', '对手先分歧'));
                 if (pair.error) block.push(field('异常原因', pair.error));
                 if (diff) {
                     const turn = diff.current?.[2] ?? diff.old?.[2];
@@ -133,7 +144,7 @@ async function exportPairs(action, format) {
         if (format === 'json') {
             content = JSON.stringify({ runId: id, targetDeck: config.targetDeck, outcomes, pairs: lines }, null, 2);
         } else if (markdown) {
-            const columns = ['对手', '挑战者顺序', '分类', '新版', '旧版', '首次分歧', '新版响应', '旧版响应', '异常原因', '新版日志 ID', '旧版日志 ID', '决斗种子', '挑战者种子', '对手种子'];
+            const columns = ['对手', '挑战者顺序', '分类', '新版', '旧版', '挑战者卡组', '分歧说明', '首次分歧', '新版响应', '旧版响应', '异常原因', '新版日志 ID', '旧版日志 ID', '决斗种子', '挑战者种子', '对手种子'];
             content = [
                 '# WindBot Arena · 分歧测试', '',
                 `- 挑战者：${escapeCell(config.targetDeck)}`,
@@ -236,6 +247,7 @@ async function copyLogIds([current, old]) {
                 <tbody>
                     <tr v-for="pair in rows" :key="pair.id">
                         <td>{{ pair.label }} · {{ pair.first === 'C' ? '先攻' : '后攻' }}
+                            <div v-if="pair.deckChange">{{ deckChangeLabel(pair.deckChange) }}</div>
                             <details><summary>查看种子</summary>
                                 <div>决斗种子 {{ pair.seed || '未知' }}</div>
                                 <div>挑战者种子 {{ pair.seeds[0] }}</div>
@@ -251,6 +263,7 @@ async function copyLogIds([current, old]) {
                         </td>
                         <td>
                             <div v-if="pair.diff">
+                                <div v-if="pair.opponentFirst">对手先分歧</div>
                                 T{{ pair.diff.current?.[2] ?? pair.diff.old?.[2] }} · 第 {{ pair.diff.index }} 次响应
                                 <div>{{ pair.diff.current?.[1] || '—' }} / {{ pair.diff.old?.[1] || '—' }}</div>
                             </div>

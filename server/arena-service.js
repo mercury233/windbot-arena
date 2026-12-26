@@ -170,13 +170,44 @@ function cacheRejection(source, reason, local) {
 }
 
 function compareDuels([a, b], first) {
-    const invalid = error => ({ outcome: 'invalid', error });
+    const changes = {};
+    const invalid = error => ({ outcome: 'invalid', error, ...changes });
     if (a.error || b.error) return invalid(a.error || b.error);
     if (![a, b].every(trace => ['C', 'O', 'draw'].includes(trace.winner))) return invalid('无法确认单局胜者');
     if (!a.verified || !b.verified || !a.seed || a.seed !== b.seed) return invalid('录像种子不一致');
     if (a.first !== first || b.first !== first) return invalid('先攻方不一致');
-    for (const role of ['C', 'O']) {
-        if (!a.decks[role] || a.decks[role] !== b.decks[role]) return invalid('卡组内容或顺序不同');
+    if (!a.decks?.O || !b.decks?.O || !a.decks.C || !b.decks.C) return invalid('缺少卡组摘要');
+    if (a.decks.O !== b.decks.O) return invalid('对手卡组内容或顺序不同');
+    if (a.decks.C !== b.decks.C) {
+        const current = a.challengerDeck;
+        const old = b.challengerDeck;
+        if (![current, old].every(deck => Array.isArray(deck?.main) && deck.main.length > 0
+            && deck.main.length <= 256 && deck.main.every(Number.isSafeInteger) && deck.extra)) {
+            return invalid('缺少有效的挑战者卡组明细');
+        }
+        const x = current.main;
+        const y = old.main;
+        if (x.length !== y.length) return invalid('挑战者主卡组数量不同');
+        const positions = [];
+        for (let i = 0; i < x.length; i++) {
+            if (x[i] !== y[i]) positions.push(i + 1);
+        }
+        if (positions.length > 1) {
+            // 若最长公共子序列比原位匹配更长，移动卡片比逐位替换能解释更多相同卡，保守判为错位。
+            const lcs = new Uint16Array(y.length + 1);
+            for (const card of x) {
+                let diagonal = 0;
+                for (let j = 1; j <= y.length; j++) {
+                    const above = lcs[j];
+                    lcs[j] = card === y[j - 1] ? diagonal + 1 : Math.max(above, lcs[j - 1]);
+                    diagonal = above;
+                }
+            }
+            if (lcs[y.length] > x.length - positions.length) return invalid('挑战者主卡组疑似错位');
+        }
+        const extra = current.extra !== old.extra;
+        if (!positions.length && !extra) return invalid('挑战者卡组明细与摘要不符');
+        changes.deckChange = { positions, extra };
     }
     const length = Math.max(a.actions.length, b.actions.length);
     for (let i = 0; i < length; i++) {
@@ -184,14 +215,16 @@ function compareDuels([a, b], first) {
         const y = b.actions[i];
         if (x && y && x[0] === y[0] && x[1] === y[1]) continue;
         const diff = { index: i + 1, current: x, old: y };
-        if (x?.[0] !== 'C' || y?.[0] !== 'C') {
-            return { outcome: 'invalid', ...responseMismatch(diff), diff };
+        if (changes.deckChange && x?.[0] === 'O' && y?.[0] === 'O') {
+            changes.opponentFirst = true;
+        } else if (x?.[0] !== 'C' || y?.[0] !== 'C') {
+            return { outcome: 'invalid', ...changes, ...responseMismatch(diff), diff };
         }
         const outcome = a.winner === 'C' && b.winner === 'O' ? 'gain'
             : a.winner === 'O' && b.winner === 'C' ? 'loss' : 'changed';
-        return { outcome, diff };
+        return { outcome, diff, ...changes };
     }
-    return a.winner === b.winner ? { outcome: 'same' } : invalid('响应一致但胜负不同');
+    return a.winner === b.winner ? { outcome: 'same', ...changes } : invalid('响应一致但胜负不同');
 }
 
 class ArenaService {
