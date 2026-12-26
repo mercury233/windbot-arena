@@ -55,6 +55,21 @@ test('parseBotConfig parses supported entries and filters manual bots', () => {
     assert.equal(bots.get('Unleveled').aiLevel, null);
 });
 
+test('parseBotConfig skips malformed quoted decks without accepting partial names', () => {
+    const bots = parseBotConfig(`!Unclosed
+Name=A Deck='Deck With Spaces
+!Trailing characters
+Name=B Deck='Deck'Extra Dialog=default
+!Empty
+Name=C Deck=''
+!Valid with options
+Name=D Deck='Valid Deck' Dialog=default
+!Valid at end
+Name=E Deck='Last Deck'`);
+
+    assert.deepEqual([...bots.keys()], ['Valid Deck', 'Last Deck']);
+});
+
 test('buildRegressionMatchups creates generalized competitors', (context) => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'windbot-arena-bots-'));
     context.after(() => fs.rmSync(tempDir, { force: true, recursive: true }));

@@ -12,7 +12,7 @@ function parseBotConfig(content) {
     const blocks = content.split(/(?=^!)/m);
     for (const block of blocks) {
         const match = block.match(
-            /^!([^\r\n]+)[\s\S]*?^Name=\S+\s+Deck=(?:'([^'\r\n]+)'|(\S+))/m,
+            /^!([^\r\n]+)[\s\S]*?^Name=\S+\s+Deck=(?:'([^'\r\n]+)'|(?!')(\S+))(?=\s|$)/m,
         );
         if (!match || /\bSELECT_DECKFILE\b/.test(block)) {
             continue;
