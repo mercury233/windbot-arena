@@ -323,9 +323,10 @@ input {
     padding: 25px 28px 28px;
 }
 
-.experiment-tabs {
+.experiment-tabs.n-radio-group {
     display: flex;
     flex-wrap: wrap;
+    height: auto;
     width: min(650px, 100%);
     margin-bottom: 24px;
 }
@@ -1544,6 +1545,27 @@ html[data-theme='light'] body .instance-heading span {
     .footer-status {
         width: 100%;
         justify-content: space-between;
+    }
+}
+
+@media (max-width: 540px) {
+    .experiment-tabs {
+        gap: 6px;
+    }
+
+    .experiment-tabs .n-radio-group__splitor {
+        display: none;
+    }
+
+    .experiment-tabs.n-radio-group .n-radio-button {
+        flex: 1 0 30%;
+        padding-inline: 4px;
+        border-inline: 1px solid var(--n-button-border-color);
+        border-radius: var(--n-button-border-radius);
+    }
+
+    .experiment-tabs .n-radio-button__state-border {
+        border-radius: inherit;
     }
 }
 

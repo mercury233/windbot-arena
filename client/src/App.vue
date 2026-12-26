@@ -1376,7 +1376,7 @@ onBeforeUnmount(() => {
                 <div class="hero-copy">
                     <span class="eyebrow">DUEL EXPERIMENT LAB</span>
                     <h1>让每一次 AI 变更<br><em>都有数据可循</em></h1>
-                    <p>运行新旧版本回归、单卡组挑战、分歧测试、双打冒烟与随机胜率排行，实时观察卡组表现并完整留档。</p>
+                    <p>使用 WindBot 运行多种测试，实时观察卡组表现并完整留档。</p>
                 </div>
                 <div class="system-readout">
                     <div>
