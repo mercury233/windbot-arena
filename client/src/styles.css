@@ -884,12 +884,6 @@ input {
     padding: 22px 22px 18px;
 }
 
-.aside-heading > span {
-    color: #4e6770;
-    font-family: 'DM Mono', monospace;
-    font-size: 12px;
-}
-
 .history-list {
     display: grid;
     gap: 3px;
@@ -906,17 +900,11 @@ input {
 }
 
 .history-pagination {
-    display: flex;
-    gap: 10px;
-    align-items: center;
-    justify-content: center;
     margin: 16px 12px 4px;
 }
 
-.history-pagination > span {
-    color: #587079;
-    font-family: 'DM Mono', monospace;
-    font-size: 12px;
+.history-pagination .n-pagination-item {
+    flex: 1 1 auto;
 }
 
 .history-item {
@@ -1341,7 +1329,6 @@ html[data-theme='light'] body .srvpro-instance {
 [data-theme='light'] .result-table .deck-cell small,
 [data-theme='light'] .metric strong small,
 [data-theme='light'] .results-meta code,
-[data-theme='light'] .aside-heading > span,
 html[data-theme='light'] body .instance-heading span {
     color: #5c747b;
 }
@@ -1540,8 +1527,6 @@ html[data-theme='light'] body .instance-heading span {
     .result-table th,
     .result-table td,
     .result-table .deck-cell small,
-    .aside-heading > span,
-    .history-pagination > span,
     .history-main strong,
     .history-main small,
     .event-list time,

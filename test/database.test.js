@@ -184,6 +184,10 @@ test('ArenaDatabase persists a run and applies rank statistics', (context) => {
     );
     assert.equal(database.listRuns(1, 0)[0].id, 'run-2');
     assert.equal(database.listRuns(1, 1)[0].id, 'run-1');
+    assert.equal(database.getRunCount('regression'), 1);
+    assert.equal(database.listRuns(1, 0, 'regression')[0].id, 'run-1');
+    assert.deepEqual(database.listRuns(1, 1, 'regression'), []);
+    assert.equal(database.getRunCount('divergence'), 0);
     const unmatchedRankAt = database.recordRank(null, normalizeRank(rawRank), rawRank);
     assert.equal(database.getLatestRankAt(), unmatchedRankAt);
 

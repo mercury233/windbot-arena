@@ -120,9 +120,9 @@ test('settings, room, WindBot and run APIs return service data', async (context)
         },
     };
     const database = {
-        getRunCount: () => 23,
-        listRuns: (limit, offset) => {
-            requestedRunPage = { limit, offset };
+        getRunCount: (kind) => kind === 'ranking' ? 1 : 23,
+        listRuns: (limit, offset, kind) => {
+            requestedRunPage = { limit, offset, kind };
             return [{ id: 'run-21' }];
         },
         findActiveRuns: () => [{ id: 'run-active' }],
@@ -168,7 +168,10 @@ test('settings, room, WindBot and run APIs return service data', async (context)
         runs: [{ id: 'run-21' }],
         total: 23,
     });
-    assert.deepEqual(requestedRunPage, { limit: 10, offset: 20 });
+    assert.deepEqual(requestedRunPage, { limit: 10, offset: 20, kind: null });
+    const filteredRuns = await fetch(`${baseUrl}/api/runs?limit=10&kind=ranking`);
+    assert.equal((await filteredRuns.json()).total, 1);
+    assert.deepEqual(requestedRunPage, { limit: 10, offset: 0, kind: 'ranking' });
     assert.deepEqual(await (await fetch(`${baseUrl}/api/runs/active`)).json(), {
         runs: [{ id: 'run-active', srvproId: 'srvpro-1' }],
     });

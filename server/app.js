@@ -105,9 +105,10 @@ function createApp(config, database, arenaService, shutdownSignal) {
         const limit = Math.min(100, Math.max(1, Math.trunc(requestedLimit)));
         const requestedOffset = Number(request.query.offset) || 0;
         const offset = Math.max(0, Math.trunc(requestedOffset));
+        const kind = typeof request.query.kind === 'string' && request.query.kind || null;
         response.json({
-            runs: database.listRuns(limit, offset),
-            total: database.getRunCount(),
+            runs: database.listRuns(limit, offset, kind),
+            total: database.getRunCount(kind),
         });
     });
 

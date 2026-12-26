@@ -13,6 +13,7 @@ import {
     NInput,
     NInputNumber,
     NModal,
+    NPagination,
     NPopconfirm,
     NProgress,
     NRadioButton,
@@ -45,6 +46,7 @@ try {
 const system = ref(null);
 const runs = ref([]);
 const historyPage = ref(1);
+const historyKind = ref('');
 const historyTotal = ref(0);
 const deletingRunId = ref('');
 const editingNoteRun = ref(null);
@@ -141,6 +143,10 @@ const runKindLabels = {
     tag: '双打冒烟',
     ranking: '胜率排行',
 };
+const historyKindOptions = [
+    { label: '全部类型', value: '' },
+    ...Object.entries(runKindLabels).map(([value, label]) => ({ label, value })),
+];
 const runKindIndexes = {
     regression: '01',
     challenge: '02',
@@ -527,9 +533,12 @@ async function refresh(domains = allRefreshDomains) {
                     return [domain, await api('/api/system')];
                 }
                 if (domain === 'runs') {
-                    return [domain, await api(
-                        `/api/runs?limit=${historyPageSize}&offset=${(historyPage.value - 1) * historyPageSize}`,
-                    )];
+                    const params = new URLSearchParams({
+                        limit: historyPageSize,
+                        offset: (historyPage.value - 1) * historyPageSize,
+                    });
+                    if (historyKind.value) params.set('kind', historyKind.value);
+                    return [domain, await api(`/api/runs?${params}`)];
                 }
                 return [domain, await api('/api/runs/active')];
             })));
@@ -1973,7 +1982,16 @@ onBeforeUnmount(() => {
                                 <div>
                                     <h2>运行历史</h2>
                                 </div>
-                                <span>{{ historyTotal }}</span>
+                                <div>
+                                    <n-select
+                                        v-model:value="historyKind"
+                                        size="small"
+                                        style="width: 112px"
+                                        aria-label="筛选运行类型"
+                                        :options="historyKindOptions"
+                                        @update:value="selectHistoryPage(1)"
+                                    />
+                                </div>
                             </div>
                             <div v-if="runs.length" class="history-list">
                                 <div
@@ -2030,25 +2048,16 @@ onBeforeUnmount(() => {
                                     </div>
                                 </div>
                             </div>
-                            <div v-if="historyTotal > historyPageSize" class="history-pagination">
-                                <n-button
-                                    size="tiny"
-                                    secondary
-                                    :disabled="historyPage === 1"
-                                    @click="selectHistoryPage(historyPage - 1)"
-                                >
-                                    上一页
-                                </n-button>
-                                <span>{{ historyPage }} / {{ historyPageCount }}</span>
-                                <n-button
-                                    size="tiny"
-                                    secondary
-                                    :disabled="historyPage === historyPageCount"
-                                    @click="selectHistoryPage(historyPage + 1)"
-                                >
-                                    下一页
-                                </n-button>
-                            </div>
+                            <n-pagination
+                                v-if="historyPageCount > 1"
+                                class="history-pagination"
+                                size="small"
+                                :page="historyPage"
+                                :page-count="historyPageCount"
+                                :page-slot="7"
+                                :theme-overrides="{ itemMarginSmall: '0 0 0 4px' }"
+                                @update:page="selectHistoryPage"
+                            />
                             <n-empty v-if="!runs.length" size="small" description="暂无历史记录" />
                         </article>
 

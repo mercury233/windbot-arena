@@ -451,15 +451,16 @@ class ArenaDatabase {
         return run;
     }
 
-    listRuns(limit = 30, offset = 0) {
+    listRuns(limit = 30, offset = 0, kind = null) {
         const rows = this.db.prepare(`
             SELECT runs.*, COUNT(matchups.id) AS matchup_count, MIN(matchups.label) AS deck_name
             FROM runs
             LEFT JOIN matchups ON matchups.run_id = runs.id
+            WHERE ? IS NULL OR runs.kind = ?
             GROUP BY runs.id
             ORDER BY runs.created_at DESC
             LIMIT ? OFFSET ?
-        `).all(limit, offset);
+        `).all(kind, kind, limit, offset);
         return rows.map((row) => ({
             ...mapRunRow(row),
             deckName: row.deck_name,
@@ -467,8 +468,8 @@ class ArenaDatabase {
         }));
     }
 
-    getRunCount() {
-        return Number(this.db.prepare('SELECT COUNT(*) AS count FROM runs').get().count);
+    getRunCount(kind = null) {
+        return Number(this.db.prepare('SELECT COUNT(*) AS count FROM runs WHERE ? IS NULL OR kind = ?').get(kind, kind).count);
     }
 
     deleteRun(runId) {
