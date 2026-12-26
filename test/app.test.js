@@ -6,6 +6,28 @@ const path = require('node:path');
 const test = require('node:test');
 const { createApp } = require('../server/app');
 
+test('pair history paginates separately and serves replay bytes for the requested version', async t => {
+    const app = createApp({ rootDir: path.resolve(__dirname, '..') }, {
+        listPairs: (id, offset, outcome) => [{ id, offset, outcome }],
+        getReplay: (id, pair, version) => version === 'old' ? Buffer.from('yrp') : undefined,
+    }, { clearReplays: id => id === 'r' ? 2 : 0 });
+    const server = createServer(app);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => new Promise(resolve => server.close(resolve)));
+    const url = `http://127.0.0.1:${server.address().port}/api/runs/r/pairs`;
+    assert.deepEqual(await (await fetch(url + '?offset=50&outcome=loss')).json(), {
+        pairs: [{ id: 'r', offset: 50, outcome: 'loss' }],
+    });
+    assert.equal((await fetch(url + '?offset=-1')).status, 400);
+    assert.equal((await fetch(url + '?limit=51')).status, 400);
+    assert.equal((await fetch(url + '/1/current')).status, 404);
+    const replay = await fetch(url + '/1/old');
+    assert.match(replay.headers.get('content-disposition'), /pair-1-old.yrp/);
+    assert.equal(await replay.text(), 'yrp');
+    const cleared = await fetch(`http://127.0.0.1:${server.address().port}/api/runs/r/replays`, { method: 'DELETE' });
+    assert.deepEqual(await cleared.json(), { deleted: 2 });
+});
+
 test('scheduled stop API forwards the run and duration', async (context) => {
     const app = createApp({ rootDir: path.resolve(__dirname, '..') }, {}, {
         scheduleStopRun(id, minutes) {

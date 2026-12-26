@@ -31,4 +31,22 @@ function normalizeRank(rank) {
     });
 }
 
-module.exports = { calculateStats, normalizeRank };
+function responseMismatch({ current, old }) {
+    if (!current && old) return { error: '新版响应提前结束', errorDetail: '旧版对局仍有响应，新版对局已无后续响应' };
+    if (!old && current) return { error: '旧版响应提前结束', errorDetail: '新版对局仍有响应，旧版对局已无后续响应' };
+    if (current?.[0] === 'O' && old?.[0] === 'O') {
+        return { error: '对手先分歧', errorDetail: '首次差异出现在两盘对手提交的响应中' };
+    }
+    const roles = { C: '挑战者', O: '对手' };
+    const currentRole = roles[current?.[0]];
+    const oldRole = roles[old?.[0]];
+    if (currentRole && oldRole && currentRole !== oldRole) {
+        return {
+            error: '同一步响应方不一致',
+            errorDetail: `新版对局由${currentRole}响应，旧版对局由${oldRole}响应`,
+        };
+    }
+    return { error: '响应方未知' };
+}
+
+module.exports = { calculateStats, normalizeRank, responseMismatch };

@@ -1,4 +1,5 @@
 <script setup>
+import ResultExport from './ResultExport.vue';
 import { computed, defineAsyncComponent, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
     NAlert,
@@ -58,6 +59,9 @@ const allDecks = ref(false);
 const experimentKind = ref('regression');
 const targetDeck = ref('');
 const challengerVersion = ref('current');
+const logPolicy = ref('changed');
+const isChallenge = computed(() => ['challenge', 'divergence'].includes(experimentKind.value));
+const PairResults = defineAsyncComponent(() => import('./PairResults.vue'));
 const deckListExpanded = ref(true);
 const deckSearch = ref('');
 const gamesPerMatchup = ref(500);
@@ -68,12 +72,12 @@ const stopConfirmationRunId = ref('');
 const challengeGamesPerMatchup = ref(100);
 const configuredGamesPerMatchup = computed({
     get: () => (
-        experimentKind.value === 'challenge'
+        isChallenge.value
             ? challengeGamesPerMatchup.value
             : gamesPerMatchup.value
     ),
     set: (value) => {
-        if (experimentKind.value === 'challenge') {
+        if (isChallenge.value) {
             challengeGamesPerMatchup.value = value;
         } else {
             gamesPerMatchup.value = value;
@@ -133,18 +137,21 @@ const statusTypes = {
 const runKindLabels = {
     regression: '新旧回归',
     challenge: '卡组挑战',
-    ranking: '胜率排行',
+    divergence: '分歧测试',
     tag: '双打冒烟',
+    ranking: '胜率排行',
 };
 const runKindIndexes = {
     regression: '01',
     challenge: '02',
-    tag: '03',
-    ranking: '04',
+    divergence: '03',
+    tag: '04',
+    ranking: '05',
 };
 const runKindDescriptions = {
     regression: '新版与旧版使用同一卡组，按计划局数进行回归对战。',
     challenge: '指定卡组按列表顺序轮流对战全部或选中的对手，每组达到计划局数后自动完成。',
+    divergence: '指定卡组使用新版与旧版轮流对战相同对手，使用相同随机种子，分析两个版本决策的分歧。每组达到计划局数后自动完成。',
     tag: '从选中卡组中每局随机组队进行双打，直到手动停止；创建房间速度自动减半，不统计胜率。',
     ranking: '从选中卡组中每局随机抽取两个对战，直到手动停止。',
 };
@@ -169,7 +176,8 @@ const catalogDeckOptions = computed(() => (
 ));
 const targetDeckOptions = computed(() => {
     const query = String(targetDeck.value || '').trim().toLocaleLowerCase();
-    const options = challengerVersion.value === 'old' ? oldDeckOptions.value : currentDeckOptions.value;
+    const options = experimentKind.value === 'divergence' ? regressionDeckOptions.value
+        : challengerVersion.value === 'old' ? oldDeckOptions.value : currentDeckOptions.value;
     return options
         .filter((option) => (
             query === ''
@@ -203,7 +211,7 @@ const availableDeckSet = computed(() => new Set(catalogDeckOptions.value.map((op
 const missingDecks = computed(() => selectedDecks.value.filter((deck) => (
     !availableDeckSet.value.has(deck)
     // 挑战模式全选时，服务端会额外加入目录外的自定义挑战者。
-    && !(allDecks.value && experimentKind.value === 'challenge' && deck === String(targetDeck.value || '').trim())
+    && !(allDecks.value && isChallenge.value && deck === String(targetDeck.value || '').trim())
 )));
 const filteredDeckOptions = computed(() => {
     const query = deckSearch.value.trim().toLocaleLowerCase();
@@ -235,12 +243,12 @@ const effectiveSelectedDeckSet = computed(() => {
     return new Set(deckOptions.value
         .filter((option) => (
             option.aiLevel !== 1
-            || (experimentKind.value === 'challenge' && option.value === target)
+            || (isChallenge.value && option.value === target)
         ))
         .map((option) => option.value));
 });
 const allDeckCount = computed(() => {
-    if (experimentKind.value !== 'challenge' || !String(targetDeck.value || '').trim()) {
+    if (!isChallenge.value || !String(targetDeck.value || '').trim()) {
         return bulkDeckCount.value;
     }
     const included = deckOptions.value.some((item) => (
@@ -314,7 +322,7 @@ const srvproOptions = computed(() => (system.value?.srvpros || []).map((srvpro) 
 }));
 const modeConfiguration = computed(() => (
     system.value?.configurationBySrvpro?.[selectedSrvproId.value]?.modes?.[
-        experimentKind.value === 'challenge' && challengerVersion.value === 'old'
+        experimentKind.value === 'divergence' || (experimentKind.value === 'challenge' && challengerVersion.value === 'old')
             ? 'challengeOld'
             : experimentKind.value
     ]
@@ -331,7 +339,7 @@ const canStart = computed(() => {
         return false;
     }
     const selectedCount = allDecks.value ? bulkDeckCount.value : effectiveSelectedDeckSet.value.size;
-    if (experimentKind.value === 'challenge') {
+    if (isChallenge.value) {
         return String(targetDeck.value || '').trim() !== ''
             && (allDecks.value || selectedCount > 0)
             && Number.isInteger(challengeGamesPerMatchup.value);
@@ -430,11 +438,6 @@ const regressionRetestDecks = computed(() => {
         .map((matchup) => matchup.label);
 });
 const rankingLeader = computed(() => rankingRows.value.find((item) => item.observedGames > 0) || null);
-const resultDownloadOptions = [
-    { label: '下载文本', key: 'text' },
-    { label: '下载 Markdown', key: 'markdown' },
-    { label: '下载 JSON', key: 'json' },
-];
 const elapsedMilliseconds = computed(() => {
     return getRunElapsedMilliseconds(displayedRun.value);
 });
@@ -447,7 +450,7 @@ const estimatedCompletionAt = computed(() => {
         return run.finishedAt || null;
     }
     const startedAt = Date.parse(run.startedAt);
-    const sampledAt = Date.parse(run.latestRankAt);
+    const sampledAt = run.kind === 'divergence' ? startedAt + elapsedMilliseconds.value : Date.parse(run.latestRankAt);
     const targetGames = (run.status === 'settling' ? run.launchedGames : run.totalGames) || 0;
     const observedGames = Math.min(run.observedGames || 0, targetGames);
     const elapsed = sampledAt - startedAt;
@@ -496,12 +499,13 @@ async function applyRunConfiguration(run) {
     }
     allDecks.value = run.config?.selection === 'all';
     selectedDecks.value = run.matchups.map((matchup) => matchup.label);
-    targetDeck.value = run.kind === 'challenge' ? run.config?.targetDeck || '' : '';
+    targetDeck.value = isChallenge.value ? run.config?.targetDeck || '' : '';
+    if (run.kind === 'divergence') logPolicy.value = run.config.logPolicy;
     challengerVersion.value = run.kind === 'challenge'
         ? run.config?.challengerVersion || 'current'
         : 'current';
     if (run.gamesPerMatchup > 0) {
-        if (run.kind === 'challenge') {
+        if (isChallenge.value) {
             challengeGamesPerMatchup.value = run.gamesPerMatchup;
         } else if (run.kind === 'regression') {
             gamesPerMatchup.value = run.gamesPerMatchup;
@@ -849,9 +853,10 @@ async function startRun() {
         };
         if (experimentKind.value === 'regression') {
             request.gamesPerMatchup = gamesPerMatchup.value;
-        } else if (experimentKind.value === 'challenge') {
+        } else if (isChallenge.value) {
             request.targetDeck = String(targetDeck.value || '').trim();
-            request.challengerVersion = challengerVersion.value;
+            if (experimentKind.value === 'divergence') request.logPolicy = logPolicy.value;
+            else request.challengerVersion = challengerVersion.value;
             request.gamesPerMatchup = challengeGamesPerMatchup.value;
         }
         const body = await api('/api/runs', {
@@ -991,7 +996,7 @@ function formatHistoryTitle(run) {
 
 function formatHistoryNote(run) {
     const matchupCount = run.matchupCount ?? run.matchups?.length ?? 0;
-    if (run.kind === 'challenge') {
+    if (['challenge', 'divergence'].includes(run.kind)) {
         const version = run.config?.challengerVersion === 'old' ? '旧版 ' : '';
         return `${version}${run.config?.targetDeck || '—'} VS ${matchupCount} 个卡组`;
     }
@@ -1176,15 +1181,15 @@ function serializeResults(run, format) {
     ].join('\n');
 }
 
-async function copyResults() {
+async function copyResults(format) {
     const run = displayedRun.value;
     if (!run) {
         return;
     }
 
     try {
-        await writeClipboard(serializeResults(run, 'text'));
-        message.success('实验结果已复制为文本');
+        await writeClipboard(serializeResults(run, format));
+        message.success(format === 'markdown' ? '全部实验结果已复制为 Markdown' : '全部实验结果已复制为文本');
     } catch (error) {
         message.error(`复制失败：${error.message}`);
     }
@@ -1196,6 +1201,12 @@ function downloadResults(format) {
         return;
     }
 
+    const content = serializeResults(run, format);
+    const note = (run.note || '').replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').trim();
+    downloadFile(content, format, `windbot-arena-${run.kind}-${note ? `${note}-` : ''}${run.id.slice(0, 8)}`);
+}
+
+function downloadFile(content, format, name) {
     const fileTypes = {
         text: { extension: 'txt', mime: 'text/plain;charset=utf-8' },
         markdown: { extension: 'md', mime: 'text/markdown;charset=utf-8' },
@@ -1206,13 +1217,11 @@ function downloadResults(format) {
         return;
     }
 
-    const content = serializeResults(run, format);
     const blob = new Blob(format === 'json' ? [content] : ['\ufeff', content], { type: fileType.mime });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    const note = (run.note || '').replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').trim();
-    link.download = `windbot-arena-${run.kind}-${note ? `${note}-` : ''}${run.id.slice(0, 8)}.${fileType.extension}`;
+    link.download = `${name}.${fileType.extension}`;
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -1358,7 +1367,7 @@ onBeforeUnmount(() => {
                 <div class="hero-copy">
                     <span class="eyebrow">DUEL EXPERIMENT LAB</span>
                     <h1>让每一次 AI 变更<br><em>都有数据可循</em></h1>
-                    <p>运行新旧版本回归、单卡组挑战、双打冒烟与随机胜率排行，实时观察卡组表现并完整留档。</p>
+                    <p>运行新旧版本回归、单卡组挑战、分歧测试、双打冒烟与随机胜率排行，实时观察卡组表现并完整留档。</p>
                 </div>
                 <div class="system-readout">
                     <div>
@@ -1414,6 +1423,7 @@ onBeforeUnmount(() => {
                             >
                                 <n-radio-button value="regression">新旧回归</n-radio-button>
                                 <n-radio-button value="challenge">卡组挑战</n-radio-button>
+                                <n-radio-button value="divergence">分歧测试</n-radio-button>
                                 <n-radio-button value="tag">双打冒烟</n-radio-button>
                                 <n-radio-button value="ranking">胜率排行</n-radio-button>
                             </n-radio-group>
@@ -1464,7 +1474,7 @@ onBeforeUnmount(() => {
                                         @update:value="selectSrvpro"
                                     />
                                 </label>
-                                <div v-if="experimentKind === 'challenge'" class="challenge-target-row">
+                                <div v-if="isChallenge" class="challenge-target-row">
                                     <label class="field target-deck-field">
                                         <span>挑战者卡组</span>
                                         <n-auto-complete
@@ -1476,7 +1486,15 @@ onBeforeUnmount(() => {
                                             placeholder="输入执行器名称，可不在 bot.conf 列表中"
                                         />
                                     </label>
-                                    <div class="field challenger-version-field">
+                                    <div v-if="experimentKind === 'divergence'" class="field" style="width: 180px; max-width: 100%">
+                                        <span>挑战者日志持久保存策略</span>
+                                        <n-select v-model:value="logPolicy" :disabled="!!activeRun" :options="[
+                                            { label: '全部分歧', value: 'changed' }, { label: '胜负翻转', value: 'flips' },
+                                            { label: '新版退步', value: 'loss' }, { label: '全部配对', value: 'all' },
+                                            { label: '不申请缓存或保存', value: 'off' },
+                                        ]" />
+                                    </div>
+                                    <div v-else class="field challenger-version-field">
                                         <span>挑战者 WindBot</span>
                                         <n-radio-group
                                             v-model:value="challengerVersion"
@@ -1491,7 +1509,7 @@ onBeforeUnmount(() => {
                                 </div>
                                 <div class="field field-wide deck-picker">
                                     <div class="field-heading">
-                                        <span>{{ experimentKind === 'challenge' ? '对手卡组' : '测试卡组' }}</span>
+                                        <span>{{ isChallenge ? '对手卡组' : '测试卡组' }}</span>
                                         <div class="field-heading-actions">
                                             <n-button
                                                 text
@@ -1607,7 +1625,7 @@ onBeforeUnmount(() => {
                                         v-if="!['ranking', 'tag'].includes(experimentKind)"
                                         class="field games-field"
                                     >
-                                        <span>{{ experimentKind === 'challenge' ? '每个对手局数' : '每卡组局数' }}</span>
+                                        <span>{{ experimentKind === 'divergence' ? '每个对手组数' : isChallenge ? '每个对手局数' : '每卡组局数' }}</span>
                                         <n-input-number
                                             v-model:value="configuredGamesPerMatchup"
                                             :disabled="!!activeRun"
@@ -1699,24 +1717,8 @@ onBeforeUnmount(() => {
                                         </p>
                                     </div>
                                 </div>
-                                <div class="results-actions">
-                                    <n-dropdown
-                                            trigger="click"
-                                            placement="bottom-start"
-                                            width="trigger"
-                                            style="width: max-content; min-width: 100%"
-                                            :options="resultDownloadOptions"
-                                            @select="downloadResults"
-                                        >
-                                        <n-button-group size="small">
-                                            <n-button secondary @click.stop="copyResults">复制文本</n-button>
-                                            <n-button secondary aria-label="下载实验结果">
-                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                                                    <path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
-                                                </svg>
-                                            </n-button>
-                                        </n-button-group>
-                                    </n-dropdown>
+                                <div v-if="displayedRun.kind !== 'divergence'" class="results-actions">
+                                    <ResultExport @copy="copyResults" @download="downloadResults" />
                                 </div>
                             </div>
 
@@ -1739,11 +1741,12 @@ onBeforeUnmount(() => {
                                     />
                                 </div>
                                 <div class="metric">
-                                    <span>已创建对局</span>
+                                    <span>{{ displayedRun.kind === 'divergence' ? '已创建配对' : '已创建对局' }}</span>
                                     <strong>{{ displayedRun.launchedGames }}</strong>
                                 </div>
                                 <div class="metric">
-                                    <span v-if="displayedRun.kind === 'ranking'">当前榜首</span>
+                                    <span v-if="displayedRun.kind === 'divergence'">挑战者卡组</span>
+                                    <span v-else-if="displayedRun.kind === 'ranking'">当前榜首</span>
                                     <span
                                         v-else-if="displayedRun.kind === 'tag'"
                                         title="扫描本次任务运行期间新版 WindBot 写入 stderr 的错误记录"
@@ -1751,7 +1754,8 @@ onBeforeUnmount(() => {
                                         WindBot 错误次数
                                     </span>
                                     <span v-else>{{ displayedRun.kind === 'challenge' ? '挑战卡组总胜率' : '新版总胜率' }}</span>
-                                    <strong v-if="displayedRun.kind === 'ranking'" class="leader-value">
+                                    <strong v-if="displayedRun.kind === 'divergence'" style="overflow-wrap: anywhere">{{ displayedRun.config.targetDeck }}</strong>
+                                    <strong v-else-if="displayedRun.kind === 'ranking'" class="leader-value">
                                         <span :title="rankingLeader?.label || ''">
                                             {{ rankingLeader?.label || '统计中' }}
                                         </span>
@@ -1797,7 +1801,10 @@ onBeforeUnmount(() => {
                                 </div>
                             </div>
 
-                            <div v-if="displayedRun.kind === 'regression'" class="table-wrap">
+                            <PairResults v-if="displayedRun.kind === 'divergence'" :key="displayedRun.id"
+                                :run="displayedRun" :copy="writeClipboard" :download="downloadFile"
+                                :can-clear="terminalStatuses.has(displayedRun.status)" @cleared="refresh(['runs'])" />
+                            <div v-else-if="displayedRun.kind === 'regression'" class="table-wrap">
                                 <table class="result-table">
                                     <thead>
                                         <tr>

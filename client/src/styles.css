@@ -325,7 +325,8 @@ input {
 
 .experiment-tabs {
     display: flex;
-    width: min(520px, 100%);
+    flex-wrap: wrap;
+    width: min(650px, 100%);
     margin-bottom: 24px;
 }
 

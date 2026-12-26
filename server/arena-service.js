@@ -17,7 +17,7 @@ const {
     inspectConfiguration,
     loadBotConfigText,
 } = require('./bot-config');
-const { normalizeRank } = require('./stats');
+const { normalizeRank, responseMismatch } = require('./stats');
 
 // M#… 与 T#… 分别创建 Match 和 Tag 房间，长度应小于 YGOPro / WindBot 的 20 字符房名字段。
 const DUEL_ROOM_MIN = 100000000;
@@ -27,6 +27,8 @@ const SCORE_POLL_MS = 15000;
 const SCHEDULE_POLL_MS = 1000;
 const SETTLE_TIMEOUT_MS = 10 * 60 * 1000;
 const WINDBOT_REQUEST_ATTEMPTS = 3;
+const SRVPRO_READ_ATTEMPTS = 3;
+const TRANSIENT_HTTP_STATUSES = new Set([408, 502, 503, 504]);
 const WINDBOT_REQUEST_TIMEOUT_MS = 3000;
 const USER_STOP_REASON = '用户从 Web 界面停止了测试';
 const TERMINAL_RUN_STATUSES = new Set(['completed', 'stopped', 'failed', 'interrupted']);
@@ -152,6 +154,93 @@ function sanitizeEnvironment() {
 function getRoomLaunchRate(context) {
     const configuredRate = context.settings.srvpro.roomsPerSecond ?? 1;
     return context.kind === 'tag' ? configuredRate / 2 : configuredRate;
+}
+
+function cacheRejection(source, reason, local) {
+    if (reason === 'Log ID is already in use.') {
+        return new Error(`${source}拒绝缓存日志：日志 ID 已被占用`);
+    }
+    const detail = reason === 'Debug is disabled.' ? 'Debug 未开启'
+        : reason === 'DebugLogCache is disabled.' ? 'DebugLogCache 未开启'
+        : reason || 'HTTP 409';
+    const hint = local
+        ? '若复用了其他任务的本地进程，请等所有任务结束后再启动分歧测试'
+        : '请在远程服务开启 Debug=True 和 DebugLogCache=True 后重启';
+    return new Error(`${source}拒绝缓存日志：${detail}。${hint}，或选择“不申请缓存”`);
+}
+
+function compareDuels([a, b], first) {
+    const changes = {};
+    const invalid = error => ({ outcome: 'invalid', error, ...changes });
+    if (a.error || b.error) return invalid(a.error || b.error);
+    if (![a, b].every(trace => ['C', 'O', 'draw'].includes(trace.winner))) return invalid('无法确认单局胜者');
+    if (!a.verified || !b.verified || !a.seed || a.seed !== b.seed) return invalid('录像种子不一致');
+    if (a.first !== first || b.first !== first) return invalid('先攻方不一致');
+    if (!a.decks?.O || !b.decks?.O || !a.decks.C || !b.decks.C) return invalid('缺少卡组摘要');
+    if (a.decks.O !== b.decks.O) return invalid('对手卡组内容或顺序不同');
+    if (a.decks.C !== b.decks.C) {
+        const current = a.challengerDeck;
+        const old = b.challengerDeck;
+        if (![current, old].every(deck => Array.isArray(deck?.main) && deck.main.length > 0
+            && deck.main.length <= 256 && deck.main.every(Number.isSafeInteger) && deck.extra)) {
+            return invalid('缺少有效的挑战者卡组明细');
+        }
+        const x = current.main;
+        const y = old.main;
+        if (x.length !== y.length) return invalid('挑战者主卡组数量不同');
+        const positions = [];
+        for (let i = 0; i < x.length; i++) {
+            if (x[i] !== y[i]) positions.push(i + 1);
+        }
+        const extra = current.extra !== old.extra;
+        if (!positions.length && !extra) return invalid('挑战者卡组明细与摘要不符');
+        changes.deckChange = { positions, extra };
+        if (positions.length > 5) {
+            changes.deckChange.largeMainChange = true;
+            return invalid('主卡组超过 5 个位置不同');
+        }
+        if (positions.length > 1) {
+            // 最长公共子序列比原位匹配更长时，部分位置差异可能来自整段移动，不能逐位认定为换卡。
+            const lcs = new Uint16Array(y.length + 1);
+            for (const card of x) {
+                let diagonal = 0;
+                for (let j = 1; j <= y.length; j++) {
+                    const above = lcs[j];
+                    lcs[j] = card === y[j - 1] ? diagonal + 1 : Math.max(above, lcs[j - 1]);
+                    diagonal = above;
+                }
+            }
+            if (lcs[y.length] > x.length - positions.length) {
+                changes.deckChange.largeMainChange = true;
+                return invalid('主卡组疑似错位');
+            }
+        }
+    }
+    const length = Math.max(a.actions.length, b.actions.length);
+    for (let i = 0; i < length; i++) {
+        const x = a.actions[i];
+        const y = b.actions[i];
+        if (x && y && x[0] === y[0] && x[1] === y[1]) continue;
+        const diff = { index: i + 1, current: x, old: y };
+        changes.diff = diff;
+        if (x?.[0] !== 'C' || y?.[0] !== 'C') {
+            const mismatch = responseMismatch(diff);
+            if (!changes.deckChange || (x && !['C', 'O'].includes(x[0])) || (y && !['C', 'O'].includes(y[0]))) {
+                return { outcome: 'invalid', ...changes, ...mismatch };
+            }
+            if (x?.[0] === 'O' && y?.[0] === 'O') changes.opponentFirst = true;
+            else changes.diffReason = mismatch.error;
+        }
+        break;
+    }
+    if (!changes.diff) {
+        if (a.winner === b.winner) return { outcome: 'same', ...changes };
+        if (!changes.deckChange) return invalid('响应一致但胜负不同');
+        changes.diffReason = '响应一致但胜负不同';
+    }
+    const outcome = a.winner === 'C' && b.winner === 'O' ? 'gain'
+        : a.winner === 'O' && b.winner === 'C' ? 'loss' : 'changed';
+    return { outcome, ...changes };
 }
 
 class ArenaService {
@@ -461,7 +550,12 @@ class ArenaService {
             throw requestError('测试配置必须是对象');
         }
         const kind = input.kind || 'regression';
-        if (!['challenge', 'ranking', 'regression', 'tag'].includes(kind)) {
+        const paired = kind === 'divergence';
+        const logPolicy = input.logPolicy ?? 'changed';
+        if (paired && !['off', 'changed', 'loss', 'all', 'flips'].includes(logPolicy)) {
+            throw requestError('无效的日志保留策略');
+        }
+        if (!paired && !['challenge', 'ranking', 'regression', 'tag'].includes(kind)) {
             throw requestError('不支持的测试类型');
         }
         if (input.decks !== undefined && !Array.isArray(input.decks)) {
@@ -471,7 +565,7 @@ class ArenaService {
             throw requestError('卡组名称不能为空');
         }
         if (
-            kind === 'challenge'
+            (paired || kind === 'challenge')
             && (typeof input.targetDeck !== 'string' || input.targetDeck.trim() === '')
         ) {
             throw requestError('挑战者卡组名称不能为空');
@@ -483,7 +577,7 @@ class ArenaService {
             throw requestError('挑战者版本无效');
         }
         let gamesPerMatchup = 0;
-        if (kind === 'challenge' || kind === 'regression') {
+        if (paired || kind === 'challenge' || kind === 'regression') {
             gamesPerMatchup = kind === 'challenge' && input.gamesPerMatchup === undefined
                 ? 100
                 : Number(input.gamesPerMatchup);
@@ -503,7 +597,7 @@ class ArenaService {
             throw requestError(`${srvpro.name} 已有测试正在运行`, 409);
         }
         const modeConfiguration = inspectConfiguration(settings, srvpro).modes[
-            kind === 'challenge' && challengerVersion === 'old' ? 'challengeOld' : kind
+            paired || (kind === 'challenge' && challengerVersion === 'old') ? 'challengeOld' : kind
         ];
         if (!modeConfiguration.valid) {
             throw requestError(`系统配置未完成：${modeConfiguration.issues.join('；')}`);
@@ -511,12 +605,13 @@ class ArenaService {
         let matchups;
         let normalizedTargetDeck = null;
         try {
-            if (kind === 'challenge') {
+            if (paired || kind === 'challenge') {
                 matchups = buildChallengeMatchups(
                     settings,
                     input.targetDeck,
                     input.decks,
-                    challengerVersion,
+                    paired ? 'current' : challengerVersion,
+                    paired,
                 );
                 normalizedTargetDeck = matchups[0].competitors[0].deck;
             } else if (kind === 'ranking') {
@@ -533,6 +628,7 @@ class ArenaService {
         const stored = this.database.createRun({
             config: {
                 ...(kind === 'challenge' ? { challengerVersion } : {}),
+                ...(paired ? { logPolicy } : {}),
                 duelServer: `${srvpro.host}:${srvpro.duelPort}`,
                 srvproId,
                 srvproName: srvpro.name,
@@ -559,6 +655,7 @@ class ArenaService {
         const context = {
             abortController: new AbortController(),
             challengerVersion,
+            logPolicy,
             finished: false,
             gamesPerMatchup,
             id,
@@ -607,7 +704,7 @@ class ArenaService {
 
             const instances = [['current', '新版', context.settings.windbots.current]];
             if (
-                context.kind === 'regression'
+                context.kind === 'divergence' || context.kind === 'regression'
                 || (context.kind === 'challenge' && context.challengerVersion === 'old')
             ) {
                 instances.push(['old', '旧版', context.settings.windbots.old]);
@@ -624,9 +721,31 @@ class ArenaService {
                     this.markChanged('run-event');
                     return this.waitForWindBot(label, endpointHost, instance.port, null, signal);
                 }
-                return this.ensureWindBot(name, label, instance, signal);
+                const cacheLogs = context.kind === 'divergence' && context.logPolicy !== 'off';
+                return this.ensureWindBot(name, label, instance, signal, cacheLogs);
             });
             await Promise.all(readiness);
+            if (context.kind === 'divergence') {
+                for (const [, label, instance] of instances) {
+                    const local = instance.mode === 'local';
+                    const cache = context.logPolicy !== 'off';
+                    // 旧版会把所有路径当作启动请求，探测时不能携带任何 Bot 启动参数。
+                    const path = cache ? '/logs/' + crypto.randomUUID().replaceAll('-', '') + '/save' : '/runbot';
+                    const url = makeHttpUrl(local ? '127.0.0.1' : instance.host, instance.port, path);
+                    const source = `${label} WindBot（${url.host}）`;
+                    const response = await fetchWithTimeout(url, WINDBOT_REQUEST_TIMEOUT_MS, signal, {
+                        method: cache ? 'POST' : 'GET',
+                    });
+                    const body = await response.json().catch(() => null);
+                    if (cache && response.status === 409) throw cacheRejection(source, body?.message, local);
+                    const expected = cache
+                        ? response.status === 404 && body?.message === 'Log is unavailable.'
+                        : response.status === 400 && typeof body?.message === 'string';
+                    if (!expected || body?.success !== false) {
+                        throw new Error(`${source}未通过${cache ? '日志缓存' : '启动'}接口检查（HTTP ${response.status}），请使用支持分歧测试的 WindBot 版本`);
+                    }
+                }
+            }
 
             this.database.setRunStatus(context.id, 'running', {
                 startedAt: new Date().toISOString(),
@@ -639,6 +758,11 @@ class ArenaService {
                 `${instances.length === 2 ? '两套' : '新版'} WindBot 已就绪，开始创建对局`,
             );
             this.markChanged('running');
+            if (context.kind === 'divergence') {
+                await this.schedulePairs(context);
+                await this.finish(context, context.gracefulStop ? 'stopped' : 'completed', '分歧测试已结束');
+                return;
+            }
             if (context.kind !== 'tag') {
                 context.scorePoller = this.pollScores(context);
             }
@@ -672,19 +796,25 @@ class ArenaService {
         }
     }
 
-    ensureWindBot(name, label, instance, signal) {
+    ensureWindBot(name, label, instance, signal, cacheLogs = false) {
         let child = this.localWindbots.get(name);
         if (!child || child.exitCode !== null || child.startError || child.stopping) {
-            child = this.startWindBot(name, label, instance);
+            child = this.startWindBot(name, label, instance, cacheLogs);
         }
         return this.waitForWindBot(label, '127.0.0.1', instance.port, child, signal);
     }
 
-    startWindBot(name, label, instance) {
+    startWindBot(name, label, instance, cacheLogs = false) {
         const child = childProcess.spawn(path.join(instance.runtimeDir, 'WindBot.exe'), [
             'ServerMode=True',
             `ServerPort=${instance.port}`,
             'Chat=False',
+            ...(cacheLogs ? [
+                'Debug=True',
+                'DebugLogCache=True',
+                'DebugPrintToConsole=False',
+                'DebugLogSave=Warning',
+            ] : []),
         ], {
             cwd: instance.runtimeDir,
             env: sanitizeEnvironment(),
@@ -732,6 +862,7 @@ class ArenaService {
                 error.code = 'WINDBOT_UNAVAILABLE';
                 for (const context of this.contexts.values()) {
                     const usesInstance = name === 'current'
+                        || context.kind === 'divergence'
                         || context.kind === 'regression'
                         || (context.kind === 'challenge' && context.challengerVersion === 'old');
                     if (
@@ -825,7 +956,9 @@ class ArenaService {
         url.searchParams.set('pass', srvpro.password);
         const response = await fetchSrvproApi(url, 'SRVPro 房间计数 API ', 5000, signal);
         if (!response.ok) {
-            throw new Error(`房间计数 API 返回 HTTP ${response.status}`);
+            const error = new Error(`房间计数 API 返回 HTTP ${response.status}`);
+            error.httpStatus = response.status;
+            throw error;
         }
         const body = await response.json();
         if (!Number.isSafeInteger(body?.count) || body.count < 0) {
@@ -1016,7 +1149,7 @@ class ArenaService {
         return `${context.kind === 'tag' ? 'T' : 'M'}#${roomNumber}`;
     }
 
-    async addBot(context, competitor, password) {
+    async addBot(context, competitor, password, options = {}, versionLabel = '') {
         const srvpro = context.settings.srvpro;
         const url = makeHttpUrl(competitor.endpointHost, competitor.endpointPort);
         url.searchParams.set('name', competitor.rankName);
@@ -1025,6 +1158,7 @@ class ArenaService {
         url.searchParams.set('password', password);
         url.searchParams.set('deck', competitor.deck);
         url.searchParams.set('chat', 'false');
+        for (const [key, value] of Object.entries(options)) url.searchParams.set(key, String(value));
         if (competitor.dialog) {
             url.searchParams.set('dialog', competitor.dialog);
         }
@@ -1049,6 +1183,12 @@ class ArenaService {
             throw requestError;
         }
         if (!response.ok) {
+            if (options.logid && response.status === 409) {
+                const body = await response.json().catch(() => null);
+                const error = cacheRejection(`${versionLabel} WindBot（${url.host}）`, body?.message, competitor.executionMode === 'local');
+                error.code = 'WINDBOT_LOG_REJECTED';
+                throw error;
+            }
             if (response.status === 404) {
                 const isChallengeTarget = context.kind === 'challenge'
                     && competitor.source === 'target';
@@ -1058,7 +1198,11 @@ class ArenaService {
                 error.code = 'WINDBOT_DECK_NOT_FOUND';
                 throw error;
             }
-            throw new Error(`${competitor.rankName} 调用 WindBot 返回 HTTP ${response.status}`);
+            const error = new Error(`${competitor.rankName} 调用 WindBot 返回 HTTP ${response.status}`);
+            if (context.kind === 'divergence' && TRANSIENT_HTTP_STATUSES.has(response.status)) {
+                error.code = 'WINDBOT_REQUEST_FAILED';
+            }
+            throw error;
         }
     }
 
@@ -1141,6 +1285,185 @@ class ArenaService {
             [players[index], players[swapIndex]] = [players[swapIndex], players[index]];
         }
         await this.launchRoom(context, players);
+    }
+
+    async managePairLog(bot, id, save) {
+        if (!id) return '未请求';
+        const url = makeHttpUrl(bot.endpointHost, bot.endpointPort, '/logs/' + id + (save ? '/save' : ''));
+        let status;
+        for (let attempt = 0; attempt < 6; attempt++) {
+            try {
+                const response = await fetchWithTimeout(url, 3000, null, { method: save ? 'POST' : 'DELETE' });
+                const body = await response.json().catch(() => null);
+                if (response.status === 200) {
+                    const expected = save ? ['Log saved.', 'Log already saved.'] : ['Log cache released.'];
+                    if (body?.success !== true || !expected.includes(body.message)) return '日志接口响应异常';
+                    return save ? '已保存' : '已释放';
+                }
+                status = 'HTTP ' + response.status;
+                if (![202, 409, 500].includes(response.status)) break;
+            } catch {
+                status = '连接失败';
+            }
+            if (!save && status === '连接失败') break;
+            if (attempt < 5) await sleep(200 * (attempt + 1));
+        }
+        return (save ? '保存失败 ' : '释放失败 ') + status;
+    }
+
+    // 每组按两个独立房间调度，让单房间实例也能串行完成配对。优雅停止时补齐已开始的组。
+    async schedulePairs(context) {
+        const { srvpro } = context.settings;
+        const { signal } = context.abortController;
+        const rate = getRoomLaunchRate(context);
+        const pending = new Set();
+        const traceUrl = makeHttpUrl(srvpro.host, srvpro.statusPort, '/api/dueltrace');
+        traceUrl.searchParams.set('username', srvpro.username);
+        traceUrl.searchParams.set('pass', srvpro.password);
+        const retryRead = async read => {
+            for (let attempt = 1; ; attempt++) {
+                try {
+                    return await read();
+                } catch (error) {
+                    signal.throwIfAborted();
+                    const transient = error.cause || error.name === 'TimeoutError'
+                        || TRANSIENT_HTTP_STATUSES.has(error.httpStatus);
+                    if (!transient || attempt >= SRVPRO_READ_ATTEMPTS) throw error;
+                    await sleep(250 * attempt, signal);
+                }
+            }
+        };
+        const readTrace = room => retryRead(async () => {
+            const url = new URL(traceUrl);
+            url.searchParams.set('room', room);
+            const res = await fetchSrvproApi(url, 'SRVPro 分歧接口', 5000, signal);
+            if (!res.ok) {
+                const error = new Error('SRVPro 分歧接口不可用 HTTP ' + res.status);
+                error.httpStatus = res.status;
+                throw error;
+            }
+            this.assertServerInstance(context, getServerInstanceId(res));
+            const result = await res.json();
+            return res.status === 202 ? null : result;
+        });
+        const cleanupGames = async (games, retrying = false) => {
+            for (let i = 0; i < games.length; i += 16) {
+                const results = await Promise.allSettled(games.slice(i, i + 16).flatMap(game => [
+                    this.closeDuelRoom(context, game.room),
+                    this.managePairLog(game.bot, game.id, false),
+                ]));
+                if (retrying) {
+                    signal.throwIfAborted();
+                    const failed = results.find(result => result.status === 'rejected');
+                    if (failed) throw failed.reason;
+                }
+            }
+        };
+        await readTrace('probe');
+        let launched = 0;
+        let partial;
+        try {
+            while (partial || pending.size || (!context.gracefulStop && launched < context.totalGames)) {
+                signal.throwIfAborted();
+                const count = await retryRead(() => this.getRoomCount(context));
+                this.database.setRoomCount(context.id, count);
+                const batch = [...pending];
+                for (let offset = 0; offset < batch.length; offset += 12) {
+                    const tasks = batch.slice(offset, offset + 12).map(async pair => {
+                        for (const game of pair.games) {
+                            if (game.trace) continue;
+                            game.trace = await readTrace(game.room);
+                            if (!game.trace && Date.now() - game.start > SETTLE_TIMEOUT_MS) {
+                                await this.closeDuelRoom(context, game.room);
+                                game.trace = { error: '等待单局结果超时' };
+                            }
+                        }
+                        if (pair.games.length < 2 || pair.games.some(game => !game.trace)) return;
+                        const traces = pair.games.map(game => game.trace);
+                        const result = compareDuels(traces, pair.first);
+                        const save = context.logPolicy === 'all' || result.outcome === 'invalid'
+                            || result.outcome === 'loss'
+                            || (context.logPolicy === 'changed' && result.outcome !== 'same')
+                            || (context.logPolicy === 'flips' && result.outcome === 'gain');
+                        const logs = await Promise.all(pair.games.map(async game => ({
+                            id: game.id, status: await this.managePairLog(game.bot, game.id, save),
+                        })));
+                        const replays = {};
+                        if (result.outcome !== 'same') {
+                            if (traces[0].replay) replays.current = traces[0].replay;
+                            if (traces[1].replay) replays.old = traces[1].replay;
+                        }
+                        this.database.recordPair(context.id, pair.matchup.id, {
+                            ...result, logs, first: pair.first, seeds: pair.seeds, seed: traces[0].seed,
+                            rooms: pair.games.map(game => game.room), winners: traces.map(trace => trace.winner),
+                        }, replays);
+                        pending.delete(pair);
+                        this.markChanged('progress');
+                    });
+                    const failed = (await Promise.allSettled(tasks)).find(item => item.status === 'rejected');
+                    if (failed) throw failed.reason;
+                }
+                let slots = Math.min(rate, srvpro.maxRooms - count);
+                let attempted = false;
+                while (slots-- > 0) {
+                    if (!partial) {
+                        if (context.gracefulStop || launched >= context.totalGames || pending.size >= srvpro.maxRooms) break;
+                        const matchup = context.matchups[launched % context.matchups.length];
+                        const seeds = [crypto.randomInt(1, 2147483648), crypto.randomInt(1, 2147483648)];
+                        if (seeds[1] === seeds[0]) seeds[1] = seeds[0] === 1 ? 2 : 1;
+                        partial = {
+                            matchup, seeds, games: [], attempt: 1, first: matchup.launchedGames % 2 ? 'O' : 'C',
+                            prefix: 'D#' + crypto.randomBytes(8).toString('hex'),
+                        };
+                        pending.add(partial);
+                    }
+                    const { matchup, games, first, seeds, prefix } = partial;
+                    const [current, opponent] = matchup.competitors;
+                    const bot = games.length ? matchup.oldTarget : current;
+                    const room = prefix + (games.length ? 'b' : 'a');
+                    const id = context.logPolicy === 'off' ? null : crypto.randomUUID().replaceAll('-', '');
+                    const game = { bot, room, id, start: Date.now() };
+                    games.push(game);
+                    attempted = true;
+                    try {
+                        for (const [i, player] of [bot, opponent].entries()) {
+                            await this.addBot(context, player, room, {
+                                seed: seeds[i], hand: first === player.rankName ? 2 : 1, gofirst: first === player.rankName,
+                                ...(!i && id ? { logid: id } : {}),
+                            }, player === matchup.oldTarget ? '旧版' : '新版');
+                        }
+                    } catch (error) {
+                        if (error.code === 'WINDBOT_LOG_REJECTED') game.id = null;
+                        if (error.code !== 'WINDBOT_REQUEST_FAILED') throw error;
+                        if (partial.attempt >= WINDBOT_REQUEST_ATTEMPTS) {
+                            const unavailable = new Error(`WindBot 连续 ${partial.attempt} 次启动配对失败: ${error.message}`, { cause: error });
+                            unavailable.code = 'WINDBOT_UNAVAILABLE';
+                            throw unavailable;
+                        }
+                        // 超时的 Bot 仍可能入房。更换组 ID 后决斗种子也会改变，因此两盘都要重开。
+                        await cleanupGames(games, true);
+                        games.length = 0;
+                        partial.attempt++;
+                        partial.prefix = 'D#' + crypto.randomBytes(8).toString('hex');
+                        await sleep(Math.max(250, 1000 / rate), signal);
+                        break;
+                    }
+                    if (games.length === 2) {
+                        matchup.launchedGames++;
+                        launched++;
+                        this.database.recordLaunch(context.id, [matchup.id]);
+                        this.markChanged('progress');
+                        partial = null;
+                    }
+                    await sleep(1000 / rate, signal);
+                }
+                if (!attempted && (pending.size || (!context.gracefulStop && launched < context.totalGames))) {
+                    await sleep(500, signal);
+                }
+            }
+        } finally {
+            await cleanupGames([...pending].flatMap(pair => pair.games));
+        }
     }
 
     async scheduleGames(context) {
@@ -1400,6 +1723,16 @@ class ArenaService {
         return this.database.getRun(runId);
     }
 
+    clearReplays(runId) {
+        const run = this.database.getRun(runId);
+        if (!run) throw requestError('运行记录不存在', 404);
+        if (run.kind !== 'divergence') throw requestError('仅分歧测试支持清理录像');
+        if (!TERMINAL_RUN_STATUSES.has(run.status)) throw requestError('请在测试结束后清理录像', 409);
+        const deleted = this.database.clearReplays(runId);
+        if (deleted) this.revisions.runs++;
+        return deleted;
+    }
+
     deleteRun(runId) {
         const run = this.database.getRun(runId);
         if (!run) {
@@ -1505,6 +1838,7 @@ class ArenaService {
 }
 
 module.exports = {
+    compareDuels,
     ArenaService,
     getRoomLaunchRate,
     SCORE_POLL_MS,
