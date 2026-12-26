@@ -249,6 +249,8 @@ async function copyLogIds([current, old]) {
                         <td>{{ pair.label }} · {{ pair.first === 'C' ? '先攻' : '后攻' }}
                             <div v-if="pair.deckChange">{{ deckChangeLabel(pair.deckChange) }}</div>
                             <details><summary>查看种子</summary>
+                                <div>新版房间名 <span class="room-name">{{ pair.rooms?.[0] || '未知' }}</span></div>
+                                <div>旧版房间名 <span class="room-name">{{ pair.rooms?.[1] || '未知' }}</span></div>
                                 <div>决斗种子 {{ pair.seed || '未知' }}</div>
                                 <div>挑战者种子 {{ pair.seeds[0] }}</div>
                                 <div>对手种子 {{ pair.seeds[1] }}</div>
@@ -313,6 +315,7 @@ async function copyLogIds([current, old]) {
 .pair-details th:nth-child(3) { padding-inline: 10px; }
 .pair-error { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 details[open] > div { margin-top: 4px; }
+.room-name { white-space: nowrap; user-select: all; }
 summary { cursor: pointer; font-size: 12px; }
 .pairs a { color: #53c7bb; margin-right: 8px; }
 </style>
