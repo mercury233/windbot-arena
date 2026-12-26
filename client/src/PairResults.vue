@@ -64,9 +64,9 @@ watch([page, filter, total, () => props.run.replayUsage.count === 0], async (_, 
     }
 }, { immediate: true });
 
-function deckChangeLabel({ positions, extra }) {
+function deckChangeLabel({ positions, extra, largeMainChange }) {
     return [
-        positions.length && `主卡组第 ${positions.join('、')} 位换卡`,
+        largeMainChange ? '主卡组变化较大' : positions.length && `主卡组第 ${positions.join('、')} 位换卡`,
         extra && '额外卡组变动',
     ].filter(Boolean).join('，');
 }
@@ -102,7 +102,7 @@ async function exportPairs(action, format) {
                         pair.label, pair.first === 'C' ? '先攻' : '后攻', labels[pair.outcome],
                         ...pair.winners.map(w => winners[w] || '—'),
                         pair.deckChange ? deckChangeLabel(pair.deckChange) : '—',
-                        pair.opponentFirst ? '对手先分歧' : '—',
+                        pair.opponentFirst ? '对手先分歧' : pair.diffReason || '—',
                         diff ? `T${diff.current?.[2] ?? diff.old?.[2]} · 第 ${diff.index} 次响应` : '—',
                         diff?.current?.[1] || '—', diff?.old?.[1] || '—', pair.error || '—',
                         ...pair.logs.map(log => log.id ? `${log.id}（${log.status}）` : log.status),
@@ -118,6 +118,7 @@ async function exportPairs(action, format) {
                 ];
                 if (pair.deckChange) block.push(field('挑战者卡组', deckChangeLabel(pair.deckChange)));
                 if (pair.opponentFirst) block.push(field('分歧说明', '对手先分歧'));
+                if (pair.diffReason) block.push(field('分歧说明', pair.diffReason));
                 if (pair.error) block.push(field('异常原因', pair.error));
                 if (diff) {
                     const turn = diff.current?.[2] ?? diff.old?.[2];
@@ -247,7 +248,6 @@ async function copyLogIds([current, old]) {
                 <tbody>
                     <tr v-for="pair in rows" :key="pair.id">
                         <td>{{ pair.label }} · {{ pair.first === 'C' ? '先攻' : '后攻' }}
-                            <div v-if="pair.deckChange">{{ deckChangeLabel(pair.deckChange) }}</div>
                             <details><summary>查看种子</summary>
                                 <div>新版房间名 <span class="room-name">{{ pair.rooms?.[0] || '未知' }}</span></div>
                                 <div>旧版房间名 <span class="room-name">{{ pair.rooms?.[1] || '未知' }}</span></div>
@@ -264,6 +264,8 @@ async function copyLogIds([current, old]) {
                             </div>
                         </td>
                         <td>
+                            <div v-if="pair.deckChange">{{ deckChangeLabel(pair.deckChange) }}</div>
+                            <div v-if="pair.diffReason">{{ pair.diffReason }}</div>
                             <div v-if="pair.diff">
                                 <div v-if="pair.opponentFirst">对手先分歧</div>
                                 T{{ pair.diff.current?.[2] ?? pair.diff.old?.[2] }} · 第 {{ pair.diff.index }} 次响应
@@ -272,7 +274,7 @@ async function copyLogIds([current, old]) {
                             <span v-if="pair.error" class="pair-error" :title="pair.errorDetail || pair.error">
                                 {{ errorLabels[pair.error] || pair.error }}
                             </span>
-                            <template v-else-if="!pair.diff">—</template>
+                            <template v-else-if="!pair.diff && !pair.deckChange">—</template>
                         </td>
                         <td>
                             <div v-for="(log, i) in pair.logs" :key="i">

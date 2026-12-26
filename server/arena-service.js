@@ -192,8 +192,15 @@ function compareDuels([a, b], first) {
         for (let i = 0; i < x.length; i++) {
             if (x[i] !== y[i]) positions.push(i + 1);
         }
+        const extra = current.extra !== old.extra;
+        if (!positions.length && !extra) return invalid('挑战者卡组明细与摘要不符');
+        changes.deckChange = { positions, extra };
+        if (positions.length > 5) {
+            changes.deckChange.largeMainChange = true;
+            return invalid('主卡组超过 5 个位置不同');
+        }
         if (positions.length > 1) {
-            // 若最长公共子序列比原位匹配更长，移动卡片比逐位替换能解释更多相同卡，保守判为错位。
+            // 最长公共子序列比原位匹配更长时，部分位置差异可能来自整段移动，不能逐位认定为换卡。
             const lcs = new Uint16Array(y.length + 1);
             for (const card of x) {
                 let diagonal = 0;
@@ -203,11 +210,11 @@ function compareDuels([a, b], first) {
                     diagonal = above;
                 }
             }
-            if (lcs[y.length] > x.length - positions.length) return invalid('挑战者主卡组疑似错位');
+            if (lcs[y.length] > x.length - positions.length) {
+                changes.deckChange.largeMainChange = true;
+                return invalid('主卡组疑似错位');
+            }
         }
-        const extra = current.extra !== old.extra;
-        if (!positions.length && !extra) return invalid('挑战者卡组明细与摘要不符');
-        changes.deckChange = { positions, extra };
     }
     const length = Math.max(a.actions.length, b.actions.length);
     for (let i = 0; i < length; i++) {
@@ -215,16 +222,25 @@ function compareDuels([a, b], first) {
         const y = b.actions[i];
         if (x && y && x[0] === y[0] && x[1] === y[1]) continue;
         const diff = { index: i + 1, current: x, old: y };
-        if (changes.deckChange && x?.[0] === 'O' && y?.[0] === 'O') {
-            changes.opponentFirst = true;
-        } else if (x?.[0] !== 'C' || y?.[0] !== 'C') {
-            return { outcome: 'invalid', ...changes, ...responseMismatch(diff), diff };
+        changes.diff = diff;
+        if (x?.[0] !== 'C' || y?.[0] !== 'C') {
+            const mismatch = responseMismatch(diff);
+            if (!changes.deckChange || (x && !['C', 'O'].includes(x[0])) || (y && !['C', 'O'].includes(y[0]))) {
+                return { outcome: 'invalid', ...changes, ...mismatch };
+            }
+            if (x?.[0] === 'O' && y?.[0] === 'O') changes.opponentFirst = true;
+            else changes.diffReason = mismatch.error;
         }
-        const outcome = a.winner === 'C' && b.winner === 'O' ? 'gain'
-            : a.winner === 'O' && b.winner === 'C' ? 'loss' : 'changed';
-        return { outcome, diff, ...changes };
+        break;
     }
-    return a.winner === b.winner ? { outcome: 'same', ...changes } : invalid('响应一致但胜负不同');
+    if (!changes.diff) {
+        if (a.winner === b.winner) return { outcome: 'same', ...changes };
+        if (!changes.deckChange) return invalid('响应一致但胜负不同');
+        changes.diffReason = '响应一致但胜负不同';
+    }
+    const outcome = a.winner === 'C' && b.winner === 'O' ? 'gain'
+        : a.winner === 'O' && b.winner === 'C' ? 'loss' : 'changed';
+    return { outcome, ...changes };
 }
 
 class ArenaService {

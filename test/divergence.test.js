@@ -22,14 +22,41 @@ test('challenger substitutions preserve positions, including duplicate cards', (
         outcome: 'same', deckChange: { positions: [2, 4], extra: false },
     });
     assert.deepEqual(compare({ main: [1, 2, 8, 3, 4], extra: 'new' }).deckChange, { positions: [3], extra: true });
-    assert.equal(compare({ main: [1, 2, 3, 4, 9] }).error, '挑战者主卡组疑似错位');
-    assert.equal(compare({ main: [1, 9, 2, 2, 3] }).error, '挑战者主卡组疑似错位');
+    for (const main of [[1, 2, 3, 4, 9], [1, 9, 2, 2, 3]]) {
+        const result = compare({ main });
+        assert.equal(result.outcome, 'invalid');
+        assert.equal(result.error, '主卡组疑似错位');
+        assert.equal(result.deckChange.largeMainChange, true);
+    }
     assert.equal(compare({ main: [1, 2, 3, 4] }).error, '挑战者主卡组数量不同');
     assert.equal(compareDuels([current, old], 'C').outcome, 'invalid');
     assert.equal(compareDuels([{ ...old, decks: { C: 'alpha', O: 'new' } }, old], 'C').error, '对手卡组内容或顺序不同');
 });
 
-test('only an aligned opponent difference is relaxed when the challenger deck changed', () => {
+test('only up to five unshifted main deck substitutions count toward win rates', t => {
+    const db = new ArenaDatabase(':memory:');
+    t.after(() => db.close());
+    const run = db.createRun({
+        id: 'shift', kind: 'divergence', config: {}, createdAt: new Date().toISOString(),
+        gamesPerMatchup: 3, matchups: [{ label: 'Beta', aiLevel: 2, competitors: [] }],
+    });
+    const old = { ...loss, actions: [['O', '02', 1]], challengerDeck: { main: [1, 2, 3, 4, 5, 6], extra: 'e' } };
+    for (const [main, outcome] of [
+        [[7, 8, 9, 10, 11, 6], 'gain'],
+        [[7, 8, 9, 10, 11, 12], 'invalid'],
+        [[1, 2, 3, 4, 6, 5], 'invalid'],
+    ]) {
+        const current = { ...trace, actions: [['O', '01', 1]], decks: { C: 'new', O: 'beta' }, challengerDeck: { main, extra: 'new' } };
+        const result = compareDuels([current, old], 'C');
+        assert.equal(result.outcome, outcome);
+        assert.equal(Boolean(result.deckChange.largeMainChange), outcome === 'invalid');
+        assert.equal(Boolean(result.opponentFirst), outcome === 'gain');
+        db.recordPair(run.id, run.matchups[0].id, { ...result, winners: [current.winner, old.winner] }, {});
+    }
+    assert.deepEqual(db.getRun(run.id).challengers, { current: { wins: 1, decided: 1 }, old: { wins: 0, decided: 1 } });
+});
+
+test('deck changes allow opponent, role, length and result differences in win rates', t => {
     const old = { ...loss, actions: [['O', '02', 1]], challengerDeck: { main: [1], extra: 'e' } };
     const current = { ...trace, actions: [['O', '01', 1]], decks: { C: 'new', O: 'beta' },
         challengerDeck: { ...old.challengerDeck, extra: 'new' } };
@@ -39,9 +66,33 @@ test('only an aligned opponent difference is relaxed when the challenger deck ch
     assert.deepEqual(result.deckChange, { positions: [], extra: true });
     assert.equal(compareDuels([old, current], 'C').outcome, 'loss');
     assert.equal(compareDuels([{ ...current, winner: 'O' }, old], 'C').outcome, 'changed');
-    for (const actions of [[], trace.actions, old.actions]) {
-        assert.equal(compareDuels([{ ...current, actions }, old], 'C').outcome, 'invalid');
+    const db = new ArenaDatabase(':memory:');
+    t.after(() => db.close());
+    const run = db.createRun({
+        id: 'differences', kind: 'divergence', config: {}, createdAt: new Date().toISOString(),
+        gamesPerMatchup: 6, matchups: [{ label: 'Beta', aiLevel: 2, competitors: [] }],
+    });
+    for (const [actions, reason, reversed] of [
+        [[], '新版响应提前结束', '旧版响应提前结束'],
+        [trace.actions, '同一步响应方不一致', '同一步响应方不一致'],
+        [old.actions, '响应一致但胜负不同', '响应一致但胜负不同'],
+    ]) {
+        const changed = { ...current, actions };
+        for (const [a, b, outcome, diffReason] of [[changed, old, 'gain', reason], [old, changed, 'loss', reversed]]) {
+            const pair = compareDuels([a, b], 'C');
+            assert.equal(pair.outcome, outcome);
+            assert.equal(pair.diffReason, diffReason);
+            assert.equal(pair.error, undefined);
+            assert.equal(Boolean(pair.diff), actions !== old.actions);
+            db.recordPair(run.id, run.matchups[0].id, { ...pair, winners: [a.winner, b.winner] }, {});
+            const unchanged = compareDuels([{ ...a, decks: b.decks, challengerDeck: b.challengerDeck }, b], 'C');
+            assert.equal(unchanged.outcome, 'invalid');
+            assert.equal(unchanged.error, diffReason);
+        }
     }
+    assert.deepEqual(db.getRun(run.id).challengers, { current: { wins: 3, decided: 6 }, old: { wins: 3, decided: 6 } });
+    assert.equal(compareDuels([{ ...current, actions: [], winner: 'O' }, old], 'C').outcome, 'changed');
+    assert.equal(compareDuels([{ ...current, actions: [['?', '01', 1]] }, old], 'C').outcome, 'invalid');
 });
 
 function setupPairScheduler(t, runBot, readTrace) {
@@ -273,7 +324,7 @@ test('clear replays only removes the selected finished run’s recordings, inclu
     assert.deepEqual(db.getRun('other').replayUsage, { count: 4, bytes: 10 });
 });
 
-test('only aligned challenger responses can count as a divergence', () => {
+test('unchanged decks require aligned challenger responses for a divergence', () => {
     assert.equal(compareDuels([trace, trace], 'C').outcome, 'same');
     assert.equal(compareDuels([trace, loss], 'C').outcome, 'gain');
     assert.equal(compareDuels([loss, trace], 'C').outcome, 'loss');
