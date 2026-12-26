@@ -127,7 +127,7 @@ test('ArenaDatabase persists a run and applies rank statistics', (context) => {
                 {
                     botLabel: 'Dragon',
                     deck: 'Dragon',
-                    dialog: null,
+                    dialog: 'ignored',
                     endpointHost: '127.0.0.1',
                     endpointPort: 2399,
                     executionMode: 'local',
@@ -138,7 +138,6 @@ test('ArenaDatabase persists a run and applies rank statistics', (context) => {
                 {
                     botLabel: 'Legacy Dragon',
                     deck: 'Dragon',
-                    dialog: null,
                     endpointHost: 'windbot-old.lan',
                     endpointPort: 2398,
                     executionMode: 'remote',
@@ -150,6 +149,8 @@ test('ArenaDatabase persists a run and applies rank statistics', (context) => {
             label: 'Dragon',
         }],
     });
+    assert.ok(database.getRun('run-1').matchups[0].competitors.every(bot => bot.dialog === null));
+    database.db.prepare("UPDATE competitors SET dialog = 'legacy' WHERE slot = 2").run();
     const rawRank = [
         ['新-Dragon', { flee: 1, lose: 2, win: 7 }],
         ['旧-Dragon', { flee: 0, lose: 7, win: 3 }],
@@ -161,6 +162,7 @@ test('ArenaDatabase persists a run and applies rank statistics', (context) => {
     assert.equal(run.matchups[0].observedGames, 9);
     assert.equal(run.matchups[0].aiLevel, 4);
     assert.equal(run.matchups[0].competitors[1].endpointHost, 'windbot-old.lan');
+    assert.equal(run.matchups[0].competitors[1].dialog, 'legacy');
     assert.equal(run.matchups[0].currentWinRate, 0.7);
     assert.equal(run.status, 'preparing');
     assert.equal(run.startedAt, null);
@@ -210,7 +212,6 @@ test('ArenaDatabase derives challenge results from each opponent ranking', (cont
     const competitor = (deck, rankName, slot, source) => ({
         botLabel: rankName,
         deck,
-        dialog: 'default',
         endpointHost: '127.0.0.1',
         endpointPort: 2399,
         executionMode: 'local',
@@ -309,7 +310,6 @@ test('ArenaDatabase represents unlimited ranking entries and counts launched pai
     const competitor = (deck, rankName) => ({
         botLabel: deck,
         deck,
-        dialog: 'default',
         endpointHost: '127.0.0.1',
         endpointPort: 2399,
         executionMode: 'local',
@@ -364,7 +364,6 @@ test('ArenaDatabase counts all WindBot output errors for a tag run', (context) =
             competitors: [{
                 botLabel: 'Alpha',
                 deck: 'Alpha',
-                dialog: 'default',
                 endpointHost: '127.0.0.1',
                 endpointPort: 2399,
                 executionMode: 'local',

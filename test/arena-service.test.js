@@ -410,7 +410,7 @@ test('pair launches use one duel password per pair and never reuse it', async (c
     };
     const competitor = (name, port) => ({
         deck: `${name}-deck`,
-        dialog: null,
+        dialog: 'legacy',
         endpointHost: `${name}.lan`,
         endpointPort: port,
         rankName: name,
@@ -445,6 +445,7 @@ test('pair launches use one duel password per pair and never reuse it', async (c
         'M#123456791',
     ]);
     assert.ok(requests.every((url) => url.searchParams.get('host') === 'srvpro.lan'));
+    assert.ok(requests.every((url) => url.searchParams.get('chat') === 'false' && !url.searchParams.has('dialog')));
     assert.ok(requests.every((url) => url.searchParams.get('port') === '7911'));
 });
 
@@ -461,7 +462,6 @@ test('tag launches send four randomly seated bots to one T room', async (context
     const entries = ['A', 'B', 'C', 'D'].map((name, index) => ({
         competitors: [{
             deck: `${name}-deck`,
-            dialog: null,
             endpointHost: `${name.toLowerCase()}.lan`,
             endpointPort: 2399 + index,
             rankName: name,
@@ -479,6 +479,7 @@ test('tag launches send four randomly seated bots to one T room', async (context
 
     assert.equal(requests.length, 4);
     assert.ok(requests.every((url) => url.searchParams.get('password') === 'T#223456789'));
+    assert.ok(requests.every((url) => url.searchParams.get('chat') === 'false' && !url.searchParams.has('dialog')));
     assert.deepEqual(
         requests.map((url) => url.searchParams.get('name')).sort(),
         ['A', 'B', 'C', 'D'],
@@ -506,14 +507,12 @@ test('pair launch closes timed-out rooms and retries with a new password', async
         competitors: [
             {
                 deck: 'current-deck',
-                dialog: null,
                 endpointHost: 'current.lan',
                 endpointPort: 2399,
                 rankName: 'current',
             },
             {
                 deck: 'old-deck',
-                dialog: null,
                 endpointHost: 'old.lan',
                 endpointPort: 2400,
                 rankName: 'old',
@@ -1361,7 +1360,7 @@ for (const mode of ['local', 'remote']) {
             const competitors = next.matchups.flatMap((matchup) => matchup.competitors)
                 .filter((competitor) => kind !== 'challenge' || competitor.slot !== 1);
             assert.deepEqual([...new Set(competitors.map((competitor) => competitor.deck))].sort(), ['Beta', 'Gamma']);
-            assert.ok(competitors.every((competitor) => competitor.dialog === 'updated'));
+            assert.ok(competitors.every((competitor) => !('dialog' in competitor)));
             assert.ok(competitors.filter((competitor) => competitor.deck === 'Beta')
                 .every((competitor) => competitor.botLabel === 'Renamed Beta'));
             assert.deepEqual({ matchups: active.matchups, settings: active.settings }, snapshot);

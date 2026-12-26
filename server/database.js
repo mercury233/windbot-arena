@@ -158,9 +158,9 @@ class ArenaDatabase {
             `);
             const insertCompetitor = this.db.prepare(`
                 INSERT INTO competitors (
-                    matchup_id, slot, source, deck, bot_label, rank_name, dialog,
+                    matchup_id, slot, source, deck, bot_label, rank_name,
                     execution_mode, endpoint_host, endpoint_port
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             `);
             run.matchups.forEach((matchup, index) => {
                 const result = insertMatchup.run(
@@ -179,7 +179,6 @@ class ArenaDatabase {
                         competitor.deck,
                         competitor.botLabel,
                         competitor.rankName,
-                        competitor.dialog,
                         competitor.executionMode,
                         competitor.endpointHost,
                         competitor.endpointPort,

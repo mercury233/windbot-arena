@@ -12,7 +12,7 @@ function parseBotConfig(content) {
     const blocks = content.split(/(?=^!)/m);
     for (const block of blocks) {
         const match = block.match(
-            /^!([^\r\n]+)[\s\S]*?^Name=\S+\s+Deck=(?:'([^']+)'|(\S+))\s+Dialog=(\S+)/m,
+            /^!([^\r\n]+)[\s\S]*?^Name=\S+\s+Deck=(?:'([^'\r\n]+)'|(\S+))/m,
         );
         if (!match || /\bSELECT_DECKFILE\b/.test(block)) {
             continue;
@@ -23,7 +23,6 @@ function parseBotConfig(content) {
         bots.set(deck, {
             aiLevel: aiLevel ? Number(aiLevel[1]) : null,
             deck,
-            dialog: match[4],
             label: match[1],
         });
     }
@@ -108,20 +107,10 @@ function validateWindBotRuntime(instance, label) {
     }
 }
 
-function getDialog(instance, dialog) {
-    if (instance.mode === 'remote') {
-        return dialog;
-    }
-    return fs.existsSync(path.join(instance.runtimeDir, 'Dialogs', `${dialog}.json`))
-        ? dialog
-        : null;
-}
-
 function makeCompetitor(instance, bot, source, slot, rankName) {
     return {
         botLabel: bot.label,
         deck: bot.deck,
-        dialog: getDialog(instance, bot.dialog),
         endpointHost: instance.mode === 'local' ? '127.0.0.1' : instance.host,
         endpointPort: instance.port,
         executionMode: instance.mode,
@@ -252,7 +241,6 @@ function buildChallengeMatchups(settings, targetDeckInput, requestedDecks, chall
     const targetBot = targetCatalogByDeck.get(targetDeck) || {
         aiLevel: null,
         deck: targetDeck,
-        dialog: 'default',
         label: targetDeck,
     };
     const targetRankName = targetDeck.length > MAX_RANK_NAME_LENGTH && targetCatalogByDeck.has(targetDeck)
@@ -268,7 +256,6 @@ function buildChallengeMatchups(settings, targetDeckInput, requestedDecks, chall
         const opponent = opponentCatalogByDeck.get(opponentDeck) || {
             aiLevel: null,
             deck: opponentDeck,
-            dialog: 'default',
             label: opponentDeck,
         };
         return {

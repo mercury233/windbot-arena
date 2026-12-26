@@ -1159,9 +1159,6 @@ class ArenaService {
         url.searchParams.set('deck', competitor.deck);
         url.searchParams.set('chat', 'false');
         for (const [key, value] of Object.entries(options)) url.searchParams.set(key, String(value));
-        if (competitor.dialog) {
-            url.searchParams.set('dialog', competitor.dialog);
-        }
         let response;
         try {
             response = await fetchWithTimeout(

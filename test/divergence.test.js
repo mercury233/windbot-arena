@@ -395,6 +395,7 @@ test('single room pairs use separate log IDs, await save retries and persist res
     assert.deepEqual(bots.slice(0, 4).map(b => b.host), ['current.lan', 'current.lan', 'old.lan', 'current.lan']);
     assert.deepEqual(bots.map(b => b.hand), ['2', '1', '2', '1', '1', '2', '1', '2']);
     assert.ok(bots.every(b => b.gofirst === String(b.hand === '2')));
+    assert.ok(bots.every(b => b.chat === 'false' && !('dialog' in b)));
     assert.equal(bots[0].seed, bots[2].seed);
     assert.equal(bots[1].seed, bots[3].seed);
     assert.notEqual(bots[0].seed, bots[1].seed);

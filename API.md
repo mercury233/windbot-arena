@@ -308,7 +308,7 @@ GET /api/runs/{id}
 | `deck` | string | 卡组名称 |
 | `botLabel` | string | Bot 显示名称 |
 | `rankName` | string | SRVPro 排行中的名称 |
-| `dialog` | string \| null | WindBot Dialog |
+| `dialog` | string \| null | 不使用对话，仅历史任务保留原有值 |
 | `executionMode` | string | `local` 或 `remote` |
 | `endpointHost` | string | WindBot 主机地址 |
 | `endpointPort` | integer | WindBot 端口 |

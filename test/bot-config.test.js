@@ -21,13 +21,13 @@ const botConfig = `
 Name=Dragon Deck=Dragon Dialog=dragon
 AI_LV4
 !Quoted Bot
-Name=Quoted Deck='Deck With Spaces' Dialog=quoted
+Name=Quoted Deck='Deck With Spaces'
 AI_LV2
 !Beginner Bot
 AI_LV1
 Name=Beginner Deck=Beginner Dialog=beginner
 !Unleveled Bot
-Name=Unleveled Deck=Unleveled Dialog=default
+Name=Unleveled Deck=Unleveled
 !Manual Bot
 Name=Manual Deck=SELECT_DECKFILE Dialog=manual
 `;
@@ -49,7 +49,6 @@ test('parseBotConfig parses supported entries and filters manual bots', () => {
     assert.deepEqual(bots.get('Dragon'), {
         aiLevel: 4,
         deck: 'Dragon',
-        dialog: 'dragon',
         label: 'Dragon Bot',
     });
     assert.equal(bots.get('Beginner').aiLevel, 1);
@@ -62,10 +61,9 @@ test('buildRegressionMatchups creates generalized competitors', (context) => {
     const currentDir = path.join(tempDir, 'current');
     const oldDir = path.join(tempDir, 'old');
     for (const runtimeDir of [currentDir, oldDir]) {
-        fs.mkdirSync(path.join(runtimeDir, 'Dialogs'), { recursive: true });
+        fs.mkdirSync(runtimeDir);
         fs.writeFileSync(path.join(runtimeDir, 'WindBot.exe'), 'fixture');
     }
-    fs.writeFileSync(path.join(currentDir, 'Dialogs', 'dragon.json'), '{}');
     const currentBotConf = path.join(tempDir, 'current.conf');
     const oldBotConf = path.join(tempDir, 'old.conf');
     fs.writeFileSync(currentBotConf, botConfig);
@@ -88,8 +86,7 @@ test('buildRegressionMatchups creates generalized competitors', (context) => {
     assert.equal(matchups[0].competitors[0].rankName, '新-Dragon Bot');
     assert.equal(matchups[0].competitors[1].rankName, '旧-Legacy Dragon');
     assert.equal(matchups[0].aiLevel, 4);
-    assert.equal(matchups[0].competitors[0].dialog, 'dragon');
-    assert.equal(matchups[0].competitors[1].dialog, null);
+    assert.ok(matchups[0].competitors.every(bot => !('dialog' in bot)));
 
     const [challengeMatchup] = buildChallengeMatchups(
         settings,
@@ -99,7 +96,6 @@ test('buildRegressionMatchups creates generalized competitors', (context) => {
     );
     assert.equal(challengeMatchup.competitors[0].endpointPort, 2398);
     assert.equal(challengeMatchup.competitors[0].executionMode, 'local');
-    assert.equal(challengeMatchup.competitors[0].dialog, null);
     assert.equal(challengeMatchup.competitors[1].endpointPort, 2399);
     assert.equal(challengeMatchup.competitors[1].executionMode, 'local');
 
@@ -128,7 +124,7 @@ test('remote WindBot uses pasted bot.conf and remote endpoint', () => {
     const [matchup] = buildRegressionMatchups(settings, ['Dragon']);
     assert.equal(matchup.competitors[0].endpointHost, 'windbot-current.lan');
     assert.equal(matchup.competitors[0].executionMode, 'remote');
-    assert.equal(matchup.competitors[0].dialog, 'dragon');
+    assert.ok(matchup.competitors.every(bot => !('dialog' in bot)));
 });
 
 test('catalog sorts AI levels descending while bulk selection excludes AI_LV1', () => {
@@ -184,7 +180,7 @@ test('challenge shares the target rank and keeps opponent bot names', () => {
         'ManualExecutor',
     ]);
     assert.equal(matchups[0].competitors[0].deck, 'ManualExecutor');
-    assert.equal(matchups[0].competitors[0].dialog, 'default');
+    assert.ok(!('dialog' in matchups[0].competitors[0]));
     assert.equal(matchups.at(-1).competitors[1].deck, 'ManualExecutor');
     assert.equal(matchups[0].competitors[0].endpointHost, 'windbot-current.lan');
     assert.equal(matchups[0].competitors[0].rankName, 'ManualExecutor');
@@ -228,7 +224,6 @@ AI_LV4
     for (const { competitors: [target] } of challenges) {
         assert.equal(target.deck, deck);
         assert.equal(target.rankName, '挑战-奇異果');
-        assert.equal(target.dialog, 'kiwi.zh-TW');
     }
     assert.equal(challenges[1].competitors[1].rankName, '奇異果');
 });
